@@ -97,6 +97,9 @@ for y in HY:
 out = np.clip(out + np.random.normal(0, 0.5, out.shape).astype(np.float32)*unknown[...,None], 0, 255)
 # --- crop to frame ---
 crop = out[198:7701, 198:5577].round().astype(np.uint8)
+# la première et la dernière colonne gardent le filet sombre du cadre : on les recouvre de mer
+crop[:, 0] = crop[:, 1]
+crop[:, -1] = crop[:, -2]
 print('crop', crop.shape, time.time()-t)
 Image.fromarray(crop).save('/tmp/work/master.png')
 np.save('/tmp/work/fillmask.npy', fill[198:7701, 198:5577])

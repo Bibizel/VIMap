@@ -529,9 +529,9 @@ body.is-drawing .neon:disabled .neon__plate { border-color: #BDF2E0; box-shadow:
 .leaflet-container:focus-visible { outline: 3px solid var(--sun); outline-offset: -3px; }
 .leaflet-dragging .leaflet-container, .leaflet-container.leaflet-drag-target { cursor: grabbing; }
 .veil { pointer-events: none; }
-/* teinte de la mer sous le voile : #00A9C7 recouvert de l'encre à 58 % */
-.leaflet-container.sea-veiled { background: #066272; }
-.frame__map:has(.sea-veiled) { background: #066272; }
+/* Autour du poster, la mer est le fond de la page. Quand la mer est voilée, l'ombre du
+   canvas prolonge le voile au-delà de son bord, sans jointure ni liseré. */
+.sea-veiled .veil { box-shadow: 0 0 0 4000px rgba(11, 46, 53, .58); }
 
 .readout {
   grid-row: 3;
@@ -659,8 +659,11 @@ body.is-drawing .neon:disabled .neon__plate { border-color: #BDF2E0; box-shadow:
   z-index: 6;
   left: 20px;
   bottom: 20px;
-  width: min(660px, calc(100% - 40px));
+  width: 660px;
   container-type: inline-size;
+  /* sur une petite carte, la carte postale garde sa mise en page et rapetisse (--s, posé par app.js) */
+  transform: scale(var(--s, 1));
+  transform-origin: 0 100%;
 }
 .pc {
   position: relative;
@@ -1026,6 +1029,7 @@ body.is-drawing .neon:disabled .neon__plate { border-color: #BDF2E0; box-shadow:
     right: 10px;
     bottom: calc(10px + env(safe-area-inset-bottom));
     width: auto;
+    transform: none;
     max-height: 58vh;
     max-height: 58dvh;
     overflow: auto;

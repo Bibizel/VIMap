@@ -437,6 +437,23 @@ function summary(res) {
 // ------------------------------------------------------------ le tirage
 
 // Où poser le spot à l'écran pour que la carte postale ne le cache pas.
+// Sur ordinateur, la carte postale fait 660 px de large ; sur une petite carte, elle rapetisse
+// pour laisser au moins 30 % de la hauteur et 40 px de large à l'épingle.
+const CARD_W = 660;
+let cardNatH = 400; // hauteur de la carte postale et de ses boutons avant réduction, mesurée à chaque tirage
+const cardScale = (size, natH = cardNatH) => Math.min(1, (size.x - 40) / CARD_W, (size.y * 0.7) / natH);
+
+function fitCard() {
+  const slot = $('#card');
+  if (slot.hidden || isCompact()) {
+    slot.style.removeProperty('--s');
+    return;
+  }
+  cardNatH = slot.offsetHeight || cardNatH;
+  slot.style.setProperty('--s', cardScale(view.map.getSize()).toFixed(3));
+}
+
+// Où poser l'épingle à l'écran pour que ni la carte postale, ni le carnet, ni le zoom ne la cachent.
 function spotScreenAnchor() {
   const size = view.map.getSize();
   if (isCompact()) {
@@ -444,8 +461,36 @@ function spotScreenAnchor() {
     const cardTop = window.innerHeight * 0.42; // la carte postale occupe au plus 58 % du bas
     return [size.x / 2, Math.max(70, (cardTop - top) / 2 + 20)];
   }
-  if (size.x < 900) return [size.x * 0.5, size.y * 0.3];
-  return [size.x * 0.66, size.y * 0.4];
+  const box = view.map.getContainer().getBoundingClientRect();
+  const rel = el => {
+    const r = el?.getBoundingClientRect();
+    return r && r.width ? [r.left - box.left, r.top - box.top, r.right - box.left, r.bottom - box.top] : null;
+  };
+  // La carte postale arrive après le vol : on réserve sa place, en bas à gauche.
+  const s = cardScale(size);
+  const ch = cardNatH * s;
+  const obstacles = [[20, size.y - 20 - ch, 20 + CARD_W * s, size.y - 20], rel($('#carnet-btn')), rel($('.zoombox'))].filter(Boolean);
+  const aim = [size.x * 0.62, size.y * 0.42];
+  let best = [size.x / 2, Math.max(72, (size.y - 20 - ch) / 2 + 30)]; // au pire : au-dessus de la carte postale
+  let bestScore = -Infinity;
+  for (let y = 72; y <= size.y - 14; y += 12) {
+    for (let x = 30; x <= size.x - 30; x += 12) {
+      const pin = [x - 26, y - 68, x + 26, y + 10]; // l'épingle, ses ondes et un peu d'air
+      let room = Math.min(pin[0], pin[1], size.x - pin[2], size.y - pin[3]);
+      for (const o of obstacles) {
+        const dx = Math.max(o[0] - pin[2], pin[0] - o[2], 0);
+        const dy = Math.max(o[1] - pin[3], pin[1] - o[3], 0);
+        room = Math.min(room, dx || dy ? Math.hypot(dx, dy) : -1);
+      }
+      if (room < 0) continue;
+      const score = Math.min(room, 120) - Math.hypot(x - aim[0], y - aim[1]) * 0.05;
+      if (score > bestScore) {
+        bestScore = score;
+        best = [x, y];
+      }
+    }
+  }
+  return best;
 }
 
 async function draw() {
@@ -540,6 +585,7 @@ async function showCard(spot, desc, crop) {
   void slot.offsetWidth;
   slot.classList.add('is-in');
   document.body.classList.add('has-card');
+  fitCard();
 }
 
 function hideCard() {
@@ -728,6 +774,7 @@ async function boot() {
     });
     view.map.on('mouseout', () => readout(null));
     view.map.on('click', e => readout(e.latlng.lng, -e.latlng.lat));
+    view.map.on('resize', fitCard);
 
     status.hidden = true;
     document.body.classList.add('is-ready');
