@@ -16,8 +16,16 @@ export async function loadZones(base = 'data/') {
     if (!r.ok) throw new Error(`${url} : HTTP ${r.status}`);
     return r[kind]();
   };
-  const [meta, buf] = await Promise.all([get('zones.json', 'json'), get('zones.bin', 'arrayBuffer')]);
-  return new Zones(meta, await inflate(buf));
+  const [meta, b64] = await Promise.all([get('zones.json', 'json'), get('zones.grid.txt', 'text')]);
+  return new Zones(meta, await inflate(fromBase64(b64.trim())));
+}
+
+// La grille voyage en base64 (flux zlib), pour être servie partout comme du simple texte.
+function fromBase64(s) {
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
 }
 
 async function inflate(buf) {
@@ -34,7 +42,7 @@ const LANDMARK_KINDS = new Set(['district', 'town', 'island', 'nature', 'water_i
 export class Zones {
   constructor(meta, bytes) {
     const magic = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
-    if (magic !== 'VIMZ') throw new Error('zones.bin : format inconnu');
+    if (magic !== 'VIMZ') throw new Error('zones.grid.txt : format inconnu');
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const W = dv.getUint16(4, true);
     const H = dv.getUint16(6, true);

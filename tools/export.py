@@ -11,8 +11,10 @@ layers = [Tc, county, area, poi, flags]
 raw = b''.join(l.astype(np.uint8).tobytes() for l in layers)
 header = struct.pack('<4sHHB', b'VIMZ', GW, GH, len(layers))
 blob = zlib.compress(header + raw, 9)
-open('/tmp/site/data/zones.bin', 'wb').write(blob)
-print('zones.bin', len(blob), 'bytes; raw', len(raw))
+# en base64 dans un .txt : servi partout comme du texte (les .bin sont refusés par certains hébergeurs)
+import base64
+open('/tmp/site/data/zones.grid.txt', 'w').write(base64.b64encode(blob).decode('ascii') + '\n')
+print('zones.grid.txt', len(blob), 'bytes zlib; raw', len(raw))
 for name, l in zip(['terrain','county','area','poi','flags'], layers):
     print(name, len(zlib.compress(l.tobytes(), 9)))
 # ---- metadata

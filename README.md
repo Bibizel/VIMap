@@ -60,7 +60,7 @@ demande un abonnement payant ; sinon, rendre le dépôt public ou passer par un 
 | `js/postcard.js` | La carte postale |
 | `js/app.js` | Le panneau de filtres, la recherche, le carnet, le partage |
 | `js/catalog.js` | Tous les libellés, pictos, petites phrases et timbres |
-| `data/` | `zones.bin` (le zonage, 120 Ko) et `zones.json` (les lieux) |
+| `data/` | `zones.grid.txt` (le zonage compressé, 160 Ko) et `zones.json` (les lieux) |
 | `tiles/` | La carte en tuiles WebP de 512 px, 5 niveaux de zoom |
 | `tools/` | Les scripts Python qui ont produit `data/` et `tiles/` |
 
