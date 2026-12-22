@@ -649,7 +649,7 @@ details .row {
   background: #fff;
   -webkit-backface-visibility: hidden;
   backface-visibility: hidden;
-  box-shadow: 0 1px 2px rgb(10 37 64 / 0.35), 0 16px 34px -10px rgb(10 37 64 / 0.45);
+  box-shadow: 0 0 0 1px rgb(10 37 64 / 0.3);
 }
 
 .front {
