@@ -161,7 +161,7 @@ DRAWERS.terrain = {
   build(el) {
     const side = key =>
       row('side', key, SIDES[key].label) +
-      `<div class="legend">${TERRAINS.map((t, i) =>
+      `<div class="legend legend--${key}">${TERRAINS.map((t, i) =>
         t.side === key ? choice('terrain', t.id, `<i class="swatch" style="--i:${i}"></i><span>${t.label}<span class="num"></span></span>`, 'cell') : '',
       ).join('')}</div>`;
     el.innerHTML = side('land') + side('water');
@@ -370,7 +370,8 @@ const boxIn = (el, base) => {
   return r.width ? [r.left - base.left, r.top - base.top, r.right - base.left, r.bottom - base.top] : null;
 };
 
-// Où la carte postale va s'afficher, vu depuis le coin de la carte. Sur les petites fenêtres larges, elle rapetisse.
+// Où la carte postale va s'afficher, vu depuis le coin de la carte. Sur les petites fenêtres larges, elle rapetisse
+// pour laisser voir l'endroit et ne pas recouvrir la toile.
 function cardBox() {
   const base = view.map.getContainer().getBoundingClientRect();
   const { innerWidth: vw, innerHeight: vh } = window;
@@ -384,7 +385,8 @@ function cardBox() {
     right = (vw + w) / 2 - base.left;
     bottom = vh - 10 - base.top;
   } else {
-    s = lying() ? Math.min(1, (vh - 20) / CARD.h) : Math.min(1, (base.width - 40) / CARD.w, (base.height * 0.62) / CARD.h);
+    const free = right - 16 - (boxIn($('#go'), base)?.[2] ?? 0);
+    s = lying() ? Math.min(1, (vh - 20) / CARD.h) : Math.min(1, Math.max(0.68, free / CARD.w), (base.height * 0.62) / CARD.h);
     w *= s;
     h *= s;
     if (lying()) {

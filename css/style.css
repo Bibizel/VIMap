@@ -204,6 +204,12 @@ button {
   padding: 3px 0 9px;
 }
 
+/* l'eau se lit en colonnes : le coin en bas à droite reste libre pour la toile */
+.legend--water {
+  grid-template-rows: auto auto;
+  grid-auto-flow: column;
+}
+
 .cell {
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr);
@@ -848,13 +854,57 @@ details .row {
   }
 }
 
-@media (min-width: 860px) and (max-height: 700px) {
+/* larges mais basses (un portable, la fenêtre de Claude) : la mer a de la place à revendre, le rose en profite */
+@media (min-width: 1180px) and (min-height: 501px) and (max-height: 770px) {
+  :root {
+    --plane: clamp(496px, 38vw, 580px);
+  }
+
+  .legend {
+    grid-template-columns: 157fr 146fr 132fr;
+    column-gap: 6px;
+  }
+
+  .cell {
+    grid-template-columns: 44px minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .swatch {
+    background-position-x: 100%;
+  }
+}
+
+/* très basses : un bas de plan sur une ligne */
+@media (min-width: 860px) and (min-height: 501px) and (max-height: 640px) {
   .head {
     padding-top: 14px;
   }
 
+  .foot {
+    min-height: 0;
+    padding-bottom: 16px;
+  }
+
+  .stat b {
+    display: inline;
+    font-size: 1em;
+    letter-spacing: 0;
+  }
+
   .fine {
     display: none;
+  }
+}
+
+/* basses et étroites : la toile glisse vers la mer pour dégager la légende */
+@media (min-width: 860px) and (max-width: 1179px) and (min-height: 501px) and (max-height: 700px) {
+  .go {
+    left: calc(var(--plane) - var(--go) * 0.17);
+  }
+
+  .foot {
+    padding-right: calc(var(--go) * 0.17 + 14px);
   }
 }
 

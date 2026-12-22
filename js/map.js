@@ -127,26 +127,27 @@ const Flood = L.Renderer.extend({
       c.restore();
     }
 
-    const c = this.ctx;
     this.closing = false;
     this.plug.getContext('2d').clearRect(0, 0, w, h);
-    flat(c);
-    c.clearRect(0, 0, w, h);
-    onMap(c);
-    c.fillStyle = FLOOD;
-    c.fillRect(0, 0, zones.width, zones.height);
-    flat(c, 'destination-out');
-    c.drawImage(zone.canvas, 0, 0);
+    this.base = () => {
+      const c = this.ctx;
+      flat(c);
+      c.clearRect(0, 0, w, h);
+      onMap(c);
+      c.fillStyle = FLOOD;
+      c.fillRect(0, 0, zones.width, zones.height);
+      flat(c, 'destination-out');
+      c.drawImage(zone.canvas, 0, 0);
+      flat(c);
+      if (water) c.drawImage(wet.canvas, 0, 0);
+    };
     if (water) {
       flat(wet, 'source-in');
       wet.fillStyle = SHALLOW;
       wet.fillRect(0, 0, w, h);
-      flat(c);
-      c.drawImage(wet.canvas, 0, 0);
     }
-
-    flat(c);
-    if (land || water) c.drawImage(rim.canvas, 0, 0);
+    this.base();
+    if (land || water) this.ctx.drawImage(rim.canvas, 0, 0);
   },
 
   // Le liseré blanc : la zone décalée tout autour, moins la zone elle-même. On le retire là où l'eau n'est qu'un filet
@@ -191,19 +192,11 @@ const Flood = L.Renderer.extend({
     const { width: w, height: h } = this.canvas;
     if (!this.closing) {
       this.closing = true;
-      const c = this.ctx; // le liseré quitte le fond : il ne doit plus se voir que dans le cercle
-      c.globalCompositeOperation = 'destination-out';
-      c.drawImage(rim.canvas, 0, 0);
-      c.globalCompositeOperation = 'destination-over';
-      plug.globalCompositeOperation = 'copy';
-      plug.drawImage(rim.canvas, 0, 0);
-      plug.globalCompositeOperation = 'source-in';
-      plug.fillStyle = FLOOD;
-      plug.fillRect(0, 0, w, h);
-      c.drawImage(plug.canvas, 0, 0);
+      this.base(); // le liseré quitte le fond : il ne doit plus se voir que dans le cercle
       plug.globalCompositeOperation = 'copy';
       plug.drawImage(zone.canvas, 0, 0);
       plug.globalCompositeOperation = 'source-in';
+      plug.fillStyle = FLOOD;
       plug.fillRect(0, 0, w, h);
     }
     const p = this.plug.getContext('2d');
