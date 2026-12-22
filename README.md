@@ -33,13 +33,13 @@ Une seule idée, le largage, et tout en découle.
 - **La carte postale** reprend les vues aériennes « En avion au-dessus de… » des années 50. La photo est calculée
   dans le navigateur : la carte mise en perspective, vue du sud, avec quelqu'un sous sa toile au bon endroit.
 
-Rien ne vient de Rockstar : ni logo, ni typo, ni visuel, ni personnage.
+À part le fond de carte, rien ne vient de Rockstar : ni logo, ni typo, ni visuel, ni personnage.
 
 ## Les zones
 
 Le poster fait foi, pas le jeu. Chaque limite suit quelque chose qui y est dessiné :
 
-- les milieux viennent des teintes peintes par l'auteur du poster (trois verts, le sable, l'urbain, l'eau) ;
+- les milieux viennent des teintes du poster (trois verts, le sable, l'urbain, l'eau) ;
 - les comtés et les parcs suivent les autoroutes, les routes et les rivières ;
 - les quartiers se partagent la ville à pied, donc les limites tombent sur les grands axes et les canaux ;
 - le rivage est relevé au demi-pixel.
@@ -61,7 +61,20 @@ python3 -m http.server 8000
 # puis http://localhost:8000
 ```
 
-Pour le mettre en ligne, n'importe quel hébergement statique fait l'affaire : on envoie le dossier tel quel.
+## Le mettre en ligne sur GitHub Pages
+
+Rien à construire : GitHub sert le dépôt tel quel. Tous les chemins sont relatifs, donc le site marche aussi bien
+à la racine d'un domaine que sous `/VIMap/`, et `.nojekyll` demande à GitHub de ne rien transformer.
+
+1. **Visibilité.** Avec un compte GitHub gratuit, Pages n'existe que pour les dépôts publics
+   (Settings > General > Danger Zone > Change repository visibility). Avec GitHub Pro, le dépôt peut rester privé ;
+   le site, lui, est visible par tout le monde.
+2. **Activation, une seule fois.** Settings > Pages > Build and deployment : source « Deploy from a branch »,
+   branche `main`, dossier `/ (root)`, puis Save.
+3. **Adresse.** Quelques minutes plus tard, le site répond sur <https://bibizel.github.io/VIMap/>.
+   Ensuite, chaque push sur `main` le met à jour tout seul.
+
+N'importe quel autre hébergement statique fait aussi l'affaire : on envoie le dossier.
 
 ## Fichiers
 
@@ -81,8 +94,11 @@ Pour le mettre en ligne, n'importe quel hébergement statique fait l'affaire : o
 
 ## Crédits
 
-- Fond de carte : poster fan-made « Visit Leonida », retravaillé (couleurs, légende et sceau effacés).
-  Son auteur n'est pas indiqué sur le fichier : s'il est connu, il mérite d'être crédité ici.
+- Fond de carte : la carte officielle de Leonida, version à imprimer (5775 × 7900 px), offerte par Rockstar Games sur
+  [la page médias de GTA VI](https://www.rockstargames.com/VI/media), ici retouchée (couleurs, légende et sceau effacés).
+  Elle reste la propriété de Rockstar Games et Take-Two Interactive, qui
+  [tolèrent en général l'usage non commercial par les fans](https://support.rockstargames.com/en-US/articles/7bNaeoMFTV0iUDGhStTXvz)
+  mais peuvent demander son retrait à tout moment.
 - [Leaflet](https://leafletjs.com) 1.9.4, licence BSD-2-Clause (`vendor/leaflet/LICENSE`).
 - [Archivo](https://github.com/Omnibus-Type/Archivo), d'Omnibus-Type, licence SIL Open Font License (`fonts/LICENSE-Archivo.txt`).
 
