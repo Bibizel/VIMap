@@ -67,7 +67,7 @@ Pour le mettre en ligne, n'importe quel hébergement statique fait l'affaire : o
 
 | Chemin | Contenu |
 | --- | --- |
-| `index.html`, `css/style.css` | La page, et ses trois mises en page : large, téléphone debout, téléphone couché |
+| `index.html`, `css/style.css` | La page, et ses quatre mises en page : large, large mais basse (un portable), téléphone debout, téléphone couché |
 | `js/app.js` | La phrase, les tiroirs, le largage, l'historique et les liens |
 | `js/words.js` | Tout ce que le site raconte : libellés, prépositions, petites phrases |
 | `js/zones.js` | Lecture du zonage, filtres, tirage, description d'un point |
