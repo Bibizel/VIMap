@@ -94,14 +94,14 @@ PLACES = [
  ('barebone', 'Richard Barebone State Park', 'nature', (3930, 1898), {}),
  ('manifest', 'Manifest Canyon', 'nature', (2048, 2131), {}),
  ('buckskin', 'Buckskin Swamp', 'nature', (2577, 3537), {}),
- ('guttermarsh', 'Gutter Marsh', 'nature', (2646, 5427), {}),
+ ('gulletmarsh', 'Gullet Marsh', 'nature', (2646, 5427), {}),
  ('lakeleonida', 'Lake Leonida', 'water_in', (3293, 2280), {}),
  ('tallaloko', 'Lake Tallaloko', 'water_in', (3458, 1431), {}),
  ('threetoe', 'Three Toe Lake', 'water_in', (2568, 4189), {}),
  ('tortoise', 'Tortoise Lake', 'water_in', (1607, 3911), {}),
  ('cottonmouth', 'Cottonmouth Lake', 'water_in', (2744, 5852), {}),
  ('nehrling', 'Nehrling River', 'water_in', (2001, 4178), {}),
- ('moreauriver', 'Moreau River', 'water_in', (3043, 953), {}),
+ ('moreauriver', 'Moreau River', 'water', (3043, 953), {}),
  ('emeraldriver', 'Emerald River', 'water_in', (2378, 3313), {}),
  ('pelicanriver', 'Pelican River', 'water_in', (2490, 5306), {}),
  ('burialcreek', 'Burial Creek', 'water_in', (1870, 3528), {}),
@@ -151,6 +151,7 @@ PLACES = [
  ('oceanarium', 'Vice City Oceanarium', 'poi', (4061, 4647), {'cat': 'leisure'}),
  ('courtland', 'Courtland Park', 'poi', (3930, 4762), {'cat': 'leisure'}),
  ('saharaarena', 'Sahara Arena', 'poi', (3970, 3873), {'cat': 'leisure'}),
+ ('flam', 'FLAM', 'poi', (3950, 3787), {'cat': 'leisure'}),
  ('fleecafield', 'Fleeca Field', 'poi', (3470, 3653), {'cat': 'leisure'}),
  ('evergreenmall', 'Evergreen Mall of Waning Sands', 'poi', (3957, 2527), {'cat': 'leisure'}),
  ('fleamarket', 'Tisha-Wocka Flea Market', 'poi', (2996, 3758), {'cat': 'leisure'}),
@@ -158,12 +159,19 @@ PLACES = [
  ('peacockestates', 'Peacock Estates', 'poi', (3610, 5013), {'cat': 'leisure'}),
 ]
 
-# Large labels with white fill and soft drop shadow: (x0, y0, x1, y1)
-BIG_LABELS = [
+# Grandes étiquettes blanches à ombre portée : (x0, y0, x1, y1)
+GRANDES_ETIQUETTES = [
  (2210,1320,3145,1465), (1855,2850,2640,3005), (3360,2560,4320,2710), (3465,4250,4475,4400),
  (1700,5495,2660,5635), (3425,3865,3910,3968), (4420,3615,5015,3718), (1300,2530,1830,2715),
  (2840,5172,3235,5262), (2948,4261,3185,4342), (1016,2138,1434,2199), (1870,1492,2125,1552),
  (2450,896,2712,953), (3489,1595,3725,1651), (2862,2596,3155,2653), (3489,2907,3708,2964),
  (3957,2294,4185,2414), (1379,3942,1548,3997), (2228,5009,2582,5064), (2180,5297,2413,5427),
  (2931,6346,3238,6405), (1529,6519,1858,6578), (1231,6609,1569,6739),
+]
+
+# Écussons de route posés sur la carte : centre (x, y), environ 130 px de côté
+ECUSSONS = [
+ (2200,1569), (3172,1138), (2215,1945), (3081,1905), (3017,2125), (3961,2104), (1696,2792), (4115,2800),
+ (1846,3061), (2978,2918), (3196,3008), (2235,3350), (3715,3615), (1702,3700), (2692,3920), (2980,3855),
+ (1627,4023), (3842,4196), (3535,4550), (2122,4606), (3355,5029), (3803,5248), (3395,5950), (1988,6685), (2658,6658),
 ]
