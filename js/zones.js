@@ -1,14 +1,17 @@
 // Zonage de Leonida : une grille de 897 × 1251 cases de 6 px du poster (≈ 16 m de côté).
-// Chaque case porte cinq informations : milieu, comté, lieu, point d'intérêt et drapeaux.
+// Chaque case porte cinq informations : milieu, comté, lieu, lieu précis et drapeaux.
+// La grille sert à compter et à tirer. Le dessin des zones, lui, est dans contours.js.
 
-export const LAND = [5, 6, 7, 4, 9, 8, 10];
+export const LAND = [5, 6, 7, 4, 9, 8, 11, 10];
 export const WATER = [3, 2, 1];
-export const DOMAINS = { land: LAND, water: WATER, any: [...LAND, ...WATER] };
+const IS_WATER = new Uint8Array(16);
+for (const t of WATER) IS_WATER[t] = 1;
+export const isWater = t => IS_WATER[t] === 1;
 
 const M_PER_PX = 1609.344 / 600; // légende du poster : 1 mile = 600 px
 export const KM2_PER_CELL = (6 * M_PER_PX) ** 2 / 1e6;
 
-export const pxToKm = px => (px * M_PER_PX) / 1000;
+const pxToKm = px => (px * M_PER_PX) / 1000;
 
 export async function loadZones(base = 'data/') {
   const get = async (url, kind) => {
@@ -16,11 +19,36 @@ export async function loadZones(base = 'data/') {
     if (!r.ok) throw new Error(`${url} : HTTP ${r.status}`);
     return r[kind]();
   };
-  const [meta, b64] = await Promise.all([get('zones.json', 'json'), get('zones.grid.txt', 'text')]);
-  return new Zones(meta, await inflate(fromBase64(b64.trim())));
+  const unpack = async url => inflate(fromBase64((await get(url, 'text')).trim()));
+  const [meta, grid, coast] = await Promise.all([get('zones.json', 'json'), unpack('zones.grid.txt'), unpack('cote.txt')]);
+  return new Zones(meta, grid, readCoast(coast));
 }
 
-// La grille voyage en base64 (flux zlib), pour être servie partout comme du simple texte.
+// Le trait de côte : des boucles fermées, au demi-pixel du poster. Une boucle dans une autre est un lac.
+function readCoast(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const rings = [];
+  let o = 4;
+  for (let k = dv.getUint32(0, true); k > 0; k--) {
+    const n = dv.getUint16(o, true);
+    let x = dv.getInt32(o + 2, true);
+    let y = dv.getInt32(o + 6, true);
+    o += 10;
+    const ring = new Float32Array(n * 2);
+    ring[0] = x / 2;
+    ring[1] = y / 2;
+    for (let i = 1; i < n; i++, o += 4) {
+      x += dv.getInt16(o, true);
+      y += dv.getInt16(o + 2, true);
+      ring[i * 2] = x / 2;
+      ring[i * 2 + 1] = y / 2;
+    }
+    rings.push(ring);
+  }
+  return rings;
+}
+
+// Les données voyagent en base64 (flux zlib), pour être servies partout comme du simple texte.
 function fromBase64(s) {
   const bin = atob(s);
   const out = new Uint8Array(bin.length);
@@ -40,7 +68,7 @@ async function inflate(buf) {
 const LANDMARK_KINDS = new Set(['district', 'town', 'island', 'nature', 'water_in', 'poi']);
 
 export class Zones {
-  constructor(meta, bytes) {
+  constructor(meta, bytes, coast) {
     const magic = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
     if (magic !== 'VIMZ') throw new Error('zones.grid.txt : format inconnu');
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -50,6 +78,7 @@ export class Zones {
     const plane = k => bytes.subarray(9 + k * N, 9 + (k + 1) * N);
 
     this.meta = meta;
+    this.coast = coast;
     this.W = W;
     this.H = H;
     this.N = N;
@@ -77,17 +106,15 @@ export class Zones {
     this.last = null;
   }
 
-  // Évalue un jeu de filtres. Renvoie les comptes « un filtre de moins » qui servent
-  // à griser ce qui ne mène nulle part, et remplit this.mask (1 = case tirable).
+  // Évalue un jeu de filtres { groups, places, cats, flags, balance } et remplit `mask` (1 = case tirable).
+  // `groups` liste les choix de milieu, chacun étant une liste de milieux : [[8], [3, 2, 1]] = forêt, ou toute l'eau.
+  // Renvoie aussi les comptes « sans ce filtre-là », qui disent ce que donnerait chaque autre choix.
   evaluate(f, mask = this.mask) {
     const { N, terrain, county, area, poi, flags, catBit } = this;
 
-    const domain = DOMAINS[f.domain] || DOMAINS.land;
-    const inDomain = new Uint8Array(16);
-    for (const t of domain) inDomain[t] = 1;
-    const explicit = (f.terrains || []).filter(t => inDomain[t]);
+    const groups = f.groups?.length ? f.groups : [LAND];
     const okTerrain = new Uint8Array(16);
-    for (const t of explicit.length ? explicit : domain) okTerrain[t] = 1;
+    for (const g of groups) for (const t of g) okTerrain[t] = 1;
 
     const placeLUT = new Uint8Array(256);
     let anyPlace = false;
@@ -117,7 +144,7 @@ export class Zones {
 
     for (let i = 0; i < N; i++) {
       const t = terrain[i];
-      if (inDomain[t] === 0) continue; // inDomain[0] vaut 0 : hors carte
+      if (t === 0) continue; // hors carte
       const fl = flags[i];
       if ((fl & req) !== req) continue;
       const p = poi[i];
@@ -141,7 +168,7 @@ export class Zones {
         mask[i] = 1;
         total++;
         tElig[t]++;
-        for (let b = 0; b < 5; b++) if (fl & (1 << b)) flagCount[b]++;
+        for (let b = 0; b < 4; b++) if (fl & (1 << b)) flagCount[b]++;
         const x = i % W;
         const y = (i - x) / W;
         if (x < x0) x0 = x;
@@ -153,21 +180,20 @@ export class Zones {
     idCount[0] = 0;
 
     const B = this.cell;
-    const domainCells = domain.reduce((s, t) => s + this.meta.terrainCounts[t], 0);
+    const wet = WATER.reduce((s, t) => s + tElig[t], 0);
     const res = {
       total,
+      wet, // dont cases d'eau
       km2: total * KM2_PER_CELL,
-      share: total / domainCells,
-      domain: f.domain in DOMAINS ? f.domain : 'land',
       tAll,
       tElig,
       idCount,
       catCount,
       flagCount,
-      explicit,
+      groups,
       cells: total ? [x0, y0, x1, y1] : null,
       bbox: total ? [x0 * B, y0 * B, Math.min((x1 + 1) * B, this.width), Math.min((y1 + 1) * B, this.height)] : null,
-      balance: !!f.balance && explicit.length > 1,
+      balance: !!f.balance && groups.length > 1,
     };
     if (mask === this.mask) this.last = res;
     return res;
@@ -190,48 +216,32 @@ export class Zones {
     return n;
   }
 
-  // Tirage exact : milieu d'abord (équilibré si demandé), puis case, puis point dans la case.
-  pick(rand = Math.random, res = this.last) {
-    if (!res || !res.total) return null;
-    const { tElig } = res;
-    let t = -1;
-    if (res.balance) {
-      // Chaque milieu coché a sa chance, sauf les miettes (quelques cases isolées).
-      const w = res.explicit.map(k => Math.min(1, tElig[k] / 40));
-      const sum = w.reduce((s, v) => s + v, 0);
-      let r = rand() * sum;
-      for (let j = 0; j < w.length; j++) {
-        r -= w[j];
-        if (r < 0 && w[j] > 0) { t = res.explicit[j]; break; }
-      }
-      if (t < 0) t = res.explicit.find(k => tElig[k] > 0);
+  // Tirage : milieu d'abord (à chances égales si demandé), puis case, puis point dans la case.
+  // `fits(x, y)` dit si le point tombe bien dans la zone telle qu'elle est dessinée ; sinon on retire.
+  pick(fits = null, rand = Math.random, res = this.last) {
+    let p = null;
+    for (let tries = 0; tries < 60; tries++) {
+      p = this.pickOnce(rand, res);
+      if (!p || !fits || fits(p.x, p.y)) break;
     }
-    let i;
-    if (t >= 0) {
-      let k = Math.floor(rand() * tElig[t]);
-      const { mask, terrain, N } = this;
-      for (i = 0; i < N; i++) if (mask[i] && terrain[i] === t && k-- === 0) break;
-    } else {
-      let k = Math.floor(rand() * res.total);
-      const { mask, N } = this;
-      for (i = 0; i < N; i++) if (mask[i] && k-- === 0) break;
-    }
-    return this.pointIn(i, rand);
+    return p;
   }
 
-  // Tirage rapide et approximatif, pour l'animation de roulette.
-  teaser(rand = Math.random) {
-    const res = this.last;
+  pickOnce(rand, res) {
     if (!res || !res.total) return null;
-    const { mask, W } = this;
-    const [x0, y0, x1, y1] = res.cells;
-    const w = x1 - x0 + 1;
-    const h = y1 - y0 + 1;
-    for (let tries = 0; tries < 200000; tries++) {
-      const i = (y0 + Math.floor(rand() * h)) * W + x0 + Math.floor(rand() * w);
-      if (mask[i]) return this.pointIn(i, rand);
+    const { mask, terrain, N } = this;
+    const size = g => g.reduce((n, t) => n + res.tElig[t], 0);
+    let among = null; // les milieux où tirer ; null = partout, au prorata des surfaces
+    if (res.balance) {
+      // Chaque choix a sa chance, sauf les miettes (quelques cases isolées).
+      const w = res.groups.map(g => Math.min(1, size(g) / 40));
+      let r = rand() * w.reduce((s, v) => s + v, 0);
+      among = res.groups.find((g, j) => (r -= w[j]) < 0 && w[j] > 0) || res.groups.find(g => size(g) > 0);
     }
-    return null;
+    let k = Math.floor(rand() * (among ? size(among) : res.total));
+    let i = 0;
+    for (; i < N; i++) if (mask[i] && (!among || among.includes(terrain[i])) && k-- === 0) break;
+    return this.pointIn(i, rand);
   }
 
   pointIn(i, rand = Math.random) {
@@ -257,15 +267,9 @@ export class Zones {
     const county = this.byId[this.county[i]] || null;
     const poi = this.byId[this.poi[i]] || null;
     const flags = this.flags[i];
-    const place = poi || area;
     const exclude = new Set([area?.key, poi?.key, area?.parent, area?.name, poi?.name].filter(Boolean));
     const landmark = this.nearest(x, y, p => !exclude.has(p.key) && !exclude.has(p.name) && !(area && p.parent === area.key));
-    const dt = this.byKey.get('downtown');
-    return {
-      x, y, terrain: t, area, county, poi, place, flags, landmark,
-      cell: posterCell(x, y, this.meta.poster),
-      toDowntown: dt ? pxToKm(Math.hypot(dt.x - x, dt.y - y)) : null,
-    };
+    return { x, y, terrain: t, area, county, poi, flags, landmark, cell: posterCell(x, y, this.meta.poster) };
   }
 
   nearest(x, y, accept = () => true) {
@@ -277,22 +281,22 @@ export class Zones {
       if (d < bd) { bd = d; best = p; }
     }
     if (!best) return null;
-    return { place: best, km: pxToKm(bd), dir: direction(x, y, best.x, best.y) };
+    return { place: best, km: pxToKm(bd), dir: direction(best.x, best.y, x, y) };
   }
 }
 
 // Case du quadrillage du poster : colonnes 1 à 9, lignes A à M.
-export function posterCell(x, y, poster) {
+function posterCell(x, y, poster) {
   let col = 1;
   for (const v of poster.colLines) if (x >= v) col++;
   let row = 0;
   for (const v of poster.rowLines) if (y >= v) row++;
-  return { col, row: String.fromCharCode(65 + row), rowIndex: row };
+  return { col, row: String.fromCharCode(65 + row) };
 }
 
 const DIRS = ['à l’est', 'au sud-est', 'au sud', 'au sud-ouest', 'à l’ouest', 'au nord-ouest', 'au nord', 'au nord-est'];
-// Direction dans laquelle se trouve (x2, y2) vu depuis (x1, y1). L'axe y du poster pointe vers le sud.
-export function direction(x1, y1, x2, y2) {
+// Où se trouve (x2, y2) vu depuis (x1, y1). L'axe y du poster pointe vers le sud.
+function direction(x1, y1, x2, y2) {
   const a = Math.atan2(y2 - y1, x2 - x1);
   const k = ((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8;
   return DIRS[k];

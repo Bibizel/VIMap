@@ -1,155 +1,54 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="fr" data-artifact="https://claude.ai/artifact/C6cFso8Ne3ZVASy2XcLmJL">
 <head>
 <meta charset="utf-8">
 <title>VI Map</title>
-<meta name="claude:search" content="VI Map est un tireur de spots aléatoires sur une carte fan-made de Leonida, l'État fictif de GTA 6. On choisit un milieu (ville, plage, forêt, marais, mer…), une région, un comté ou un lieu précis, des conditions comme sur une île ou loin de tout, puis on tire un point au hasard qui tombe dans la bonne zone. Le site a l'allure d'une façade Art déco d'Ocean Drive en plein jour : auvent rayé rose, enseignes de route, porte-clés de motel et carte postale « Bons baisers de » pour chaque spot.">
+<meta name="claude:search" content="VI Map largue quelqu'un au hasard sur une carte fan-made de Leonida, l'État fictif de GTA 6. On complète une phrase (« Largue-moi dans une forêt, à Vice City, loin des routes ») : milieux, lieux et conditions. Tout ce qui ne correspond pas passe sous l'eau, une toile de parachute rayée tombe sur un point au hasard dans ce qui reste au sec, et une carte postale dit où l'on a atterri. Aplat rose, encre marine et mer turquoise.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Tire un spot au hasard sur la carte de Leonida, avec des filtres qui connaissent la carte : milieux, régions, comtés, lieux précis et conditions.">
-<meta name="theme-color" content="#EE6F8C">
+<meta name="description" content="Complète la phrase, l'eau monte, et un parachute te pose au hasard sur la carte de Leonida.">
+<meta name="theme-color" content="#F27D93">
 <meta name="color-scheme" content="light">
 <link rel="icon" href="img/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="fonts/bungee.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="data/zones.grid.txt" as="fetch" crossorigin>
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="css/style.css">
 </head>
-<body>
-<div class="app">
+<body class="is-loading">
 
-  <header class="brand">
-    <div class="awning" aria-hidden="true"></div>
-    <div class="brand__sign">
-      <h1 class="brand__name" aria-label="VI Map">
-        <span class="brand__shade" aria-hidden="true">VI MAP</span>
-        <span class="brand__face" aria-hidden="true">VI MAP</span>
-      </h1>
-      <p class="brand__tag">Le tireur de spots de Leonida</p>
-    </div>
+<div class="plane">
+  <header class="head">
+    <h1 class="name" id="name">VI Map</h1>
+    <button type="button" class="link" id="spots" aria-controls="drawer" aria-expanded="false">Points de chute</button>
   </header>
 
-  <aside class="panel" id="panel" aria-label="Filtres du tirage">
-    <button type="button" class="sheet-toggle" id="sheet-toggle" aria-expanded="false" aria-controls="panel-scroll">
-      <span class="sheet-toggle__grip" aria-hidden="true"></span>
-      <span class="sheet-toggle__label">Filtres</span>
-      <span class="sheet-toggle__sum" id="sheet-summary"></span>
-      <span class="sheet-toggle__chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg></span>
-    </button>
+  <p class="phrase" id="phrase">Largue-moi
+    <a role="button" href="#milieu" data-open="terrain" aria-controls="drawer" aria-expanded="false">sur la terre ferme</a>,
+    <a role="button" href="#lieu" data-open="place" aria-controls="drawer" aria-expanded="false">n’importe où en Leonida</a>,
+    <a role="button" href="#conditions" data-open="condition" aria-controls="drawer" aria-expanded="false">peu importe le reste</a>.
+  </p>
 
-    <div class="panel__scroll" id="panel-scroll">
+  <div class="drawer" id="drawer" tabindex="-1"></div>
 
-      <details class="block" open>
-        <summary class="sign"><span class="sign__txt">Milieu</span><span class="sign__arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9.5 7H17v7.5"/></svg></span></summary>
-        <div class="block__body">
-          <div class="seg" role="radiogroup" aria-label="Sur terre ou dans l’eau">
-            <button type="button" role="radio" aria-checked="true" data-domain-pick="land">Sur terre</button>
-            <button type="button" role="radio" aria-checked="false" data-domain-pick="water">Dans l’eau</button>
-            <button type="button" role="radio" aria-checked="false" data-domain-pick="any">Peu importe</button>
-          </div>
-          <div class="tags tags--two" id="terrain-tags"></div>
-          <p class="note" id="terrain-note"></p>
-          <label class="switch" id="balance-row">
-            <input type="checkbox" id="balance" checked>
-            <span class="switch__track" aria-hidden="true"><span class="switch__knob"></span></span>
-            <span class="switch__txt">Équilibrer les milieux cochés<small>Sinon, le tirage suit la surface&nbsp;: la campagne écrase la plage.</small></span>
-          </label>
-        </div>
-      </details>
-
-      <details class="block" open>
-        <summary class="sign"><span class="sign__txt">Où&nbsp;?</span><span class="sign__arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9.5 7H17v7.5"/></svg></span></summary>
-        <div class="block__body">
-          <div class="search">
-            <svg class="search__ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
-            <input id="place-q" type="search" placeholder="Capri, Starfish Island, Lake Leonida…" autocomplete="off" spellcheck="false"
-              role="combobox" aria-expanded="false" aria-controls="place-list" aria-autocomplete="list" aria-label="Chercher un lieu de Leonida">
-            <ul class="search__list" id="place-list" role="listbox" aria-label="Lieux de Leonida" hidden></ul>
-          </div>
-          <div class="picked" id="picked"></div>
-          <p class="note" id="where-note"></p>
-          <h3 class="sub">Les six régions</h3>
-          <div class="tags tags--two tags--slim" id="region-tags"></div>
-          <h3 class="sub">Les comtés</h3>
-          <div class="tags tags--three tags--slim" id="county-tags"></div>
-        </div>
-      </details>
-
-      <details class="block">
-        <summary class="sign"><span class="sign__txt">Lieux précis</span><span class="sign__arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9.5 7H17v7.5"/></svg></span></summary>
-        <div class="block__body">
-          <p class="note">Le spot tombe dans l’enceinte d’un de ces lieux&nbsp;: piste, golf, ferme, prison…</p>
-          <div class="tags tags--two" id="poi-tags"></div>
-        </div>
-      </details>
-
-      <details class="block">
-        <summary class="sign"><span class="sign__txt">Conditions</span><span class="sign__arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9.5 7H17v7.5"/></svg></span></summary>
-        <div class="block__body">
-          <div class="tags" id="option-tags"></div>
-        </div>
-      </details>
-
-      <p class="fine">
-        Fond de carte&nbsp;: poster fan-made de Leonida, retravaillé. Les zones ont été calculées case par case (16 m de côté)
-        à partir des couleurs du poster : quelques cases peuvent se tromper de milieu au bord d’une route.
-        VI Map est un projet de fan, sans lien avec Rockstar Games ni Take-Two.
-      </p>
-    </div>
-
-    <footer class="panel__foot">
-      <div class="vacancy" id="vacancy">
-        <p class="vacancy__nums"><b id="stat-area">…</b><span id="stat-share">Lecture de la carte…</span></p>
-        <p class="vacancy__neon" aria-hidden="true"><span class="vacancy__no">No</span><span class="vacancy__yes">Vacancy</span></p>
-      </div>
-      <button type="button" class="neon" id="draw" disabled>
-        <span class="neon__plate"><span class="neon__txt">Tirer un spot</span></span>
-      </button>
-      <button type="button" class="linkish" id="reset">Remettre les filtres à zéro</button>
-    </footer>
-  </aside>
-
-  <main class="stage">
-    <div class="frame">
-      <div class="frame__corner" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3 7.5 20 12 16l4.5 4z"/></svg></div>
-      <div class="ruler ruler--x" id="ruler-x" aria-hidden="true"></div>
-      <div class="ruler ruler--y" id="ruler-y" aria-hidden="true"></div>
-      <div class="frame__map">
-        <div id="map" class="map" role="application" aria-label="Carte de Leonida. Utilise les flèches pour te déplacer, plus et moins pour zoomer."></div>
-
-        <button type="button" class="btn btn--plate carnet-btn" id="carnet-btn" aria-expanded="false" aria-controls="carnet">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19"/><path d="M9 7.5h6M9 11h4"/></svg>
-          <span>Carnet de route</span><b id="carnet-count">0</b>
-        </button>
-
-        <div class="zoombox" role="group" aria-label="Zoom">
-          <button type="button" id="zoom-in" aria-label="Zoomer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
-          <button type="button" id="zoom-out" aria-label="Dézoomer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
-          <button type="button" id="zoom-home" aria-label="Voir toute la carte"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
-        </div>
-
-        <section class="card-slot" id="card" hidden aria-live="polite" aria-label="Spot tiré"></section>
-
-        <aside class="carnet" id="carnet" hidden aria-label="Carnet de route">
-          <header class="carnet__head">
-            <h2>Carnet de route</h2>
-            <button type="button" class="linkish carnet__clear">Vider</button>
-            <button type="button" class="carnet__close" aria-label="Fermer le carnet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-          </header>
-          <ul class="carnet__list" id="carnet-list"></ul>
-        </aside>
-
-        <div class="boot" id="boot" role="status">
-          <p class="boot__sign" aria-hidden="true">Leonida</p>
-          <p class="boot__msg">Ouverture du motel, on allume les néons…</p>
-        </div>
-      </div>
-      <div class="readout" id="readout" aria-hidden="true"></div>
-    </div>
-  </main>
+  <footer class="foot">
+    <p class="stat" id="stat" role="status">On plie les parachutes.</p>
+    <p class="fine">Carte&nbsp;: auteur inconnu. Projet de fan, sans lien avec Rockstar Games.</p>
+  </footer>
+  <button type="button" class="done" id="done">Voir la carte</button>
 </div>
 
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<button type="button" class="go" id="go" disabled><span class="go__gores" id="gores" aria-hidden="true"></span><span class="go__hub">Larguer</span></button>
+
+<main class="sea">
+  <div class="map" id="map" role="application" aria-label="Carte de Leonida. Les flèches la déplacent, plus et moins zooment."></div>
+  <div class="zoom" role="group" aria-label="Zoom">
+    <button type="button" id="zoom-home">Tout voir</button><button type="button" id="zoom-out" aria-label="Dézoomer">−</button><button type="button" id="zoom-in" aria-label="Zoomer">+</button>
+  </div>
+  <p class="here" id="here" aria-hidden="true" hidden></p>
+  <section class="card" id="card" aria-label="Carte postale du point de chute" hidden></section>
+</main>
+
+<p class="toast" id="toast" role="status" aria-live="polite"></p>
 
 <script src="vendor/leaflet/leaflet.js"></script>
 <script type="module" src="js/app.js"></script>

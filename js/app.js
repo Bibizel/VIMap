@@ -1,22 +1,27 @@
-// VI Map : le tireur de spots de Leonida.
-import { ICONS, TERRAINS, OPTIONS, POI_CATS, REGIONS, GROUPS, KIND_LABEL } from './catalog.js';
-import { loadZones, DOMAINS, formatArea, KM2_PER_CELL } from './zones.js';
+// VI Map : on complète une phrase, l'eau monte sur tout ce qui ne colle pas, et on est largué dans ce qui reste.
+
+import { TERRAINS, TERRAIN, SIDES, CONDITIONS, CATS, REGIONS, GROUPS, before, glue, list } from './words.js';
+import { loadZones, formatArea, KM2_PER_CELL } from './zones.js';
 import { MapView } from './map.js';
-import { renderPostcard, bigName } from './postcard.js';
+import { canopy, gores } from './canopy.js';
+import { postcard, title } from './postcard.js';
+import { fall } from './fall.js';
+import { aerial } from './aerial.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const esc = s => String(s).replace(/'/g, '’').replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 const wait = ms => new Promise(r => setTimeout(r, ms));
-const motionOK = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
-const isCompact = () => matchMedia('(max-width: 899px)').matches;
-const fold = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const small = () => matchMedia('(max-width: 859px)').matches;
+const fold = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, ' ').toLowerCase();
+const sum = (counts, ids) => ids.reduce((n, id) => n + counts[id], 0);
+const area = cells => (cells ? formatArea(cells * KM2_PER_CELL) : 'rien');
 
 const store = {
   get(k, d) {
     try {
-      const v = localStorage.getItem('vimap.' + k);
-      return v ? JSON.parse(v) : d;
+      return JSON.parse(localStorage.getItem('vimap.' + k)) ?? d;
     } catch {
       return d;
     }
@@ -30,462 +35,351 @@ const store = {
   },
 };
 
-// Couleur de chaque milieu, reprise de la palette du poster.
-const TONE = {
-  city: '#EE6F8C', residential: '#FF9248', industrial: '#93A3A8', beach: '#FFC845', country: '#BCCB6E',
-  forest: '#2F7D4F', wetland: '#7E9446', inland: '#2BB5D6', coast: '#8FDCC2', ocean: '#16708C',
-};
-const DARK_TONES = new Set(['forest', 'ocean', 'wetland']);
-const DOMAIN_NOTE = {
-  land: 'Rien de coché : toute la terre ferme.',
-  water: 'Rien de coché : toutes les eaux.',
-  any: 'Rien de coché : n’importe où, mer comprise.',
-};
-const DOMAIN_LABEL = { land: 'Sur terre', water: 'Dans l’eau', any: 'Peu importe' };
-const SHARE_OF = { land: 'des terres', water: 'des eaux', any: 'de la carte' };
-
-const DEFAULTS = { domain: 'land', terrains: [], places: [], cats: [], flags: 0, balance: true };
-
 let zones, view;
-let state = sanitize(store.get('filters', null));
-let carnet = cleanCarnet(store.get('carnet', []));
+let state = clean(store.get('filters', null));
+let spots = store.get('carnet', []);
+spots = Array.isArray(spots) ? spots.filter(s => s && Number.isInteger(s.x) && Number.isInteger(s.y)).slice(0, 40) : [];
 let counter = Number(store.get('counter', 0)) || 0;
-let ownHash = '';
+let opened = null; // le tiroir ouvert : terrain, place, condition ou spots
+let current = null; // { spot, desc } du dernier point de chute montré
 let busy = false;
-let current = null; // { spot, desc }
-let cropURL = null;
-let previewTimer = 0;
-let previewMask = null;
+let ebbed = false; // l'eau s'est retirée : on regarde un point de chute
+let ownHash = '';
 
-function sanitize(s) {
-  const out = { ...DEFAULTS, ...(s && typeof s === 'object' ? s : {}) };
-  if (!(out.domain in DOMAINS)) out.domain = 'land';
-  for (const k of ['terrains', 'places', 'cats']) if (!Array.isArray(out[k])) out[k] = [];
-  out.flags |= 0;
-  out.balance = out.balance !== false;
-  return out;
-}
+// ------------------------------------------------------------ les filtres
 
-function cleanCarnet(a) {
-  if (!Array.isArray(a)) return [];
-  return a.filter(s => s && Number.isInteger(s.x) && Number.isInteger(s.y)).slice(0, 40);
+// terrains : 'land' (toute la terre), 'water' (toute l'eau) ou des numéros de milieux.
+function clean(s) {
+  s = s && typeof s === 'object' ? s : {};
+  const arr = v => (Array.isArray(v) ? v : []);
+  let terrains = arr(s.terrains).filter(t => t in SIDES || t in TERRAIN);
+  if (!terrains.length) terrains = s.domain === 'water' ? ['water'] : s.domain === 'any' ? ['land', 'water'] : ['land'];
+  return { terrains, places: arr(s.places), cats: arr(s.cats), flags: s.flags & 15, balance: s.balance !== false };
 }
 
 function expand(s) {
-  const places = [];
-  for (const k of s.places) {
-    const r = REGIONS.find(r => r.key === k);
-    if (r) places.push(...r.from);
-    else places.push(k);
-  }
-  return { domain: s.domain, terrains: s.terrains, places, cats: s.cats, flags: s.flags, balance: s.balance };
+  return {
+    groups: s.terrains.map(t => SIDES[t]?.ids || [t]),
+    places: s.places.flatMap(k => REGIONS.find(r => r.key === k)?.from || k),
+    cats: s.cats,
+    flags: s.flags,
+    balance: s.balance,
+  };
 }
 
-// ------------------------------------------------------------ construction du panneau
+const flip = (arr, v) => (arr.includes(v) ? arr.filter(x => x !== v) : [...arr, v]);
 
-function tagButton({ key, label, hint, icon, tone, wide }) {
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.className = 'tag' + (wide ? ' tag--wide' : '');
-  b.dataset.key = key;
-  b.setAttribute('aria-pressed', 'false');
-  if (tone) b.style.setProperty('--tone', tone);
-  b.innerHTML =
-    `<span class="tag__hole" aria-hidden="true"></span>` +
-    (icon ? `<span class="tag__ico" aria-hidden="true">${ICONS[icon] || ''}</span>` : '') +
-    `<span class="tag__txt"><span class="tag__label">${esc(label)}</span>` +
-    (wide && hint ? `<span class="tag__hint">${esc(hint)}</span>` : '') +
-    `</span><span class="tag__num" aria-hidden="true"></span>`;
-  if (hint && !wide) b.title = hint;
-  b._label = label;
-  return b;
-}
-
-function buildPanel() {
-  const tw = $('#terrain-tags');
-  for (const t of TERRAINS) {
-    const b = tagButton({ key: String(t.id), label: t.label, hint: t.hint, icon: t.key, tone: TONE[t.key] });
-    if (DARK_TONES.has(t.key)) b.style.setProperty('--on', 'var(--cream)');
-    b.dataset.kind = 'terrain';
-    b.dataset.domain = DOMAINS.land.includes(t.id) ? 'land' : 'water';
-    tw.appendChild(b);
-  }
-  const rw = $('#region-tags');
-  for (const r of REGIONS) {
-    const b = tagButton({ key: r.key, label: r.name });
-    b.dataset.kind = 'place';
-    rw.appendChild(b);
-  }
-  const cw = $('#county-tags');
-  for (const p of zones.places.filter(p => p.kind === 'county')) {
-    const b = tagButton({ key: p.key, label: p.name.replace(/ County$/, '') });
-    b.dataset.kind = 'place';
-    b.title = p.name;
-    cw.appendChild(b);
-  }
-  const pw = $('#poi-tags');
-  for (const c of POI_CATS) {
-    const names = zones.places.filter(p => p.cat === c.key).map(p => p.name);
-    const b = tagButton({ key: c.key, label: c.label, icon: c.key, hint: names.join(' · ') });
-    b.dataset.kind = 'cat';
-    pw.appendChild(b);
-  }
-  const ow = $('#option-tags');
-  for (const o of OPTIONS) {
-    const b = tagButton({ key: o.key, label: o.label, hint: o.hint, icon: o.key, wide: true });
-    b.dataset.kind = 'flag';
-    b.dataset.bit = o.bit;
-    ow.appendChild(b);
-  }
-
-  $('#panel').addEventListener('click', e => {
-    const b = e.target.closest('.tag');
-    if (b) return toggle(b);
-    const d = e.target.closest('[data-domain-pick]');
-    if (d) return setDomain(d.dataset.domainPick);
-    const rm = e.target.closest('[data-unpick]');
-    if (rm) return unpick(rm.dataset.unpick);
-  });
-  $('#balance').addEventListener('change', e => {
-    state.balance = e.target.checked;
-    refresh();
-  });
-  $('#reset').addEventListener('click', () => {
-    state = sanitize(null);
-    refresh();
-    toast('Filtres remis à zéro.');
-  });
-
-  // aperçu au survol : le voile montre ce que donnerait un clic
-  const panel = $('#panel');
-  panel.addEventListener('pointerover', e => {
-    if (e.pointerType !== 'mouse') return;
-    const b = e.target.closest('.tag');
-    if (!b) return;
-    clearTimeout(previewTimer);
-    previewTimer = setTimeout(() => preview(b), 90);
-  });
-  panel.addEventListener('pointerout', e => {
-    if (e.pointerType !== 'mouse') return;
-    const b = e.target.closest('.tag');
-    if (!b || b.contains(e.relatedTarget)) return;
-    clearTimeout(previewTimer);
-    previewTimer = setTimeout(() => view.paintVeil(zones.mask), 120);
-  });
-
-  setupSearch();
-  $('#sheet-toggle').addEventListener('click', () => setSheet(!document.body.classList.contains('sheet-open')));
-}
-
-function toggledState(b, s = state) {
-  const n = structuredClone(s);
-  const key = b.dataset.key;
-  const flip = (arr, v) => (arr.includes(v) ? arr.filter(x => x !== v) : [...arr, v]);
-  switch (b.dataset.kind) {
-    case 'terrain':
-      n.terrains = flip(n.terrains, +key);
-      break;
-    case 'place':
-      n.places = flip(n.places, key);
-      break;
-    case 'cat':
-      n.cats = flip(n.cats, key);
-      break;
-    case 'flag':
-      n.flags ^= +b.dataset.bit;
-      break;
-  }
+// L'état après un clic sur un choix. Sert aussi à l'aperçu au survol.
+function after(kind, key) {
+  const n = structuredClone(state);
+  if (kind === 'terrain') {
+    const t = +key;
+    n.terrains = flip(n.terrains.filter(x => x !== TERRAIN[t].side), t);
+  } else if (kind === 'side') {
+    n.terrains = n.terrains.includes(key) ? n.terrains.filter(x => x !== key) : [...n.terrains.filter(x => !SIDES[key].ids.includes(x)), key];
+  } else if (kind === 'cat') {
+    n.cats = flip(n.cats, key);
+    if (n.cats.includes(key)) reach(n, { cats: [key] });
+  } else if (kind === 'place') {
+    n.places = flip(n.places, key);
+    if (n.places.includes(key)) reach(n, { places: [key] });
+  } else if (kind === 'condition') {
+    const c = CONDITIONS.find(c => c.bit === +key);
+    n.flags = (n.flags ^ c.bit) & ~(n.flags & c.bit ? 0 : c.against);
+  } else if (kind === 'balance') n.balance = !n.balance;
+  if (!n.terrains.length) n.terrains = ['land'];
   return n;
 }
 
-function toggle(b) {
-  state = toggledState(b);
-  refresh();
+// Choisir un lac après « sur la terre ferme » ne donnerait rien : la phrase passe à l'eau avec lui, et inversement.
+let scratch = null;
+function reach(n, only) {
+  scratch ||= new Uint8Array(zones.N);
+  const { tAll } = zones.evaluate(expand({ terrains: ['land'], places: [], cats: [], flags: 0, ...only }), scratch);
+  const has = side => sum(tAll, SIDES[side].ids) > 0;
+  const wants = side => expand(n).groups.flat().some(t => SIDES[side].ids.includes(t));
+  if (['land', 'water'].some(side => has(side) && wants(side))) return;
+  const side = has('land') ? 'land' : 'water';
+  n.terrains = n.places.length + n.cats.length === 1 ? [side] : [...n.terrains, side];
 }
 
-function preview(b) {
-  if (!previewMask) previewMask = new Uint8Array(zones.N);
-  zones.evaluate(expand(toggledState(b)), previewMask);
-  view.paintVeil(previewMask);
+// ------------------------------------------------------------ la phrase
+
+const placeOf = k => REGIONS.find(r => r.key === k) || zones.byKey.get(k);
+
+const SAY = {
+  terrain() {
+    const t = state.terrains;
+    if (t.includes('land') && t.includes('water')) return esc('sur terre ou dans l’eau');
+    const order = ['land', ...SIDES.land.ids, 'water', ...SIDES.water.ids];
+    return esc(list(order.filter(x => t.includes(x)).map(x => (SIDES[x] || TERRAIN[x]).say), 'ou'));
+  },
+  place() {
+    const cats = list(CATS.filter(c => state.cats.includes(c.key)).map(c => esc(c.say)), 'ou');
+    const names = state.places.map(placeOf).filter(Boolean);
+    const shown = names.length > 3 ? names.slice(0, 2) : names;
+    const said = shown.map(p => glue(esc(before(p)), `<span class="caps">${esc(p.name)}</span>`));
+    if (names.length > 3) said.push(`${names.length - 2} autres coins`);
+    return [cats, list(said, 'ou')].filter(Boolean).join(', ') || 'n’importe où en Leonida';
+  },
+  condition: () => esc(list(CONDITIONS.filter(c => state.flags & c.bit).map(c => c.say), 'et')) || 'peu importe le reste',
+};
+
+function writePhrase() {
+  for (const a of $$('#phrase [data-open]')) a.innerHTML = SAY[a.dataset.open]();
+  const n = $('#phrase').textContent.replace(/\s+/g, ' ').length;
+  $('#phrase').dataset.size = n < 100 ? 'l' : n < 160 ? 'm' : 's';
 }
 
-function setDomain(d) {
-  if (!(d in DOMAINS) || state.domain === d) return;
-  state.domain = d;
-  state.terrains = state.terrains.filter(t => DOMAINS[d].includes(t));
-  refresh();
+const pristine = () => JSON.stringify(state) === JSON.stringify(clean(null));
+
+// ------------------------------------------------------------ les tiroirs
+
+const DRAWERS = {};
+
+function choice(kind, key, body, className) {
+  return `<button type="button" class="${className}" role="checkbox" aria-checked="false" data-kind="${kind}" data-key="${esc(key)}">${body}</button>`;
 }
+const row = (kind, key, label, note = '') =>
+  choice(kind, key, `<span class="row__label">${esc(label)}</span>${note && `<span class="row__note">${esc(note)}</span>`}<span class="num"></span>`, 'row');
 
-function unpick(key) {
-  state.places = state.places.filter(k => k !== key);
-  refresh();
-}
+DRAWERS.terrain = {
+  build(el) {
+    const side = key =>
+      row('side', key, SIDES[key].label) +
+      `<div class="legend">${TERRAINS.map((t, i) =>
+        t.side === key ? choice('terrain', t.id, `<i class="swatch" style="--i:${i}"></i><span>${t.label}<span class="num"></span></span>`, 'cell') : '',
+      ).join('')}</div>`;
+    el.innerHTML =
+      side('land') + side('water') +
+      `<div class="balance" hidden>${row('balance', '1', 'Autant de chances pour chacun', 'Sinon c’est le plus grand qui gagne, presque toujours.')}</div>`;
+  },
+  update(el) {
+    $('.balance', el).hidden = state.terrains.length < 2;
+  },
+};
 
-// ------------------------------------------------------------ recherche de lieux
+DRAWERS.condition = {
+  build(el) {
+    el.innerHTML = CONDITIONS.map(c => row('condition', c.bit, c.label, c.hint)).join('');
+  },
+};
 
-let searchItems = [];
-let activeIndex = -1;
-
-function searchPool() {
-  const pool = [];
-  for (const g of GROUPS) {
-    for (const p of zones.places) {
-      if (p.kind === 'county' || p.kind === 'city') continue;
-      if (p.cells < 30 && p.kind !== 'water_in') continue;
-      if (g.test(p)) pool.push({ p, group: g.label });
-    }
-  }
-  const vc = zones.byKey.get('vicecity');
-  pool.unshift({ p: vc, group: 'Vice City, quartiers & îles' });
-  for (const p of zones.places.filter(p => p.kind === 'county')) pool.push({ p, group: 'Comtés' });
-  return pool;
-}
-
-function setupSearch() {
-  const input = $('#place-q');
-  const list = $('#place-list');
-  const pool = searchPool();
-  for (const it of pool) it.f = fold(it.p.name);
-
-  const render = () => {
-    const q = fold(input.value.trim());
-    let items;
-    if (!q) items = pool;
-    else {
-      const words = q.split(/\s+/);
-      items = pool
-        .map(it => {
-          const name = it.f;
-          if (!words.every(w => name.includes(w))) return null;
-          const tokens = name.split(/[\s'’-]+/);
-          let score = name.startsWith(q) ? 0 : words.every(w => tokens.some(t => t.startsWith(w))) ? 1 : 2;
-          return { ...it, score };
-        })
-        .filter(Boolean)
-        .sort((a, b) => a.score - b.score || a.p.name.localeCompare(b.p.name))
-        .slice(0, 14);
-    }
-    searchItems = items;
-    activeIndex = q && items.length ? 0 : -1;
-    let html = '';
-    let group = null;
-    items.forEach((it, i) => {
-      if (!q && it.group !== group) {
-        group = it.group;
-        html += `<li class="opt-group" role="presentation">${esc(group)}</li>`;
+DRAWERS.place = {
+  build(el) {
+    const all = zones.places.filter(p => p.cells > 0 && p.kind !== 'city');
+    const drawers = [
+      { label: 'Un type d’endroit', rows: CATS.map(c => ['cat', c.key, c.label]) },
+      { label: 'Les six régions', rows: REGIONS.map(r => ['place', r.key, r.name]) },
+      ...GROUPS.map(g => ({ label: g.label, rows: all.filter(g.test).map(p => ['place', p.key, p.name]) })),
+    ];
+    this.pool = drawers.flatMap(d => d.rows.map(r => ({ r, from: d.label, f: fold(r[2]) })));
+    el.innerHTML =
+      `<input class="search" id="search" type="search" placeholder="Capri, une prison, Starfish…" autocomplete="off" spellcheck="false" aria-label="Chercher un lieu de Leonida">` +
+      `<div class="found" hidden></div><div class="picked"></div>` +
+      drawers.map(d => `<details name="lieux"><summary>${esc(d.label)}</summary>${d.rows.map(r => row(...r)).join('')}</details>`).join('');
+    const input = $('.search', el);
+    input.addEventListener('input', () => this.search(el, input.value));
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') $('.found .row', el)?.click();
+      if (e.key === 'Escape' && input.value) {
+        e.stopPropagation();
+        input.value = '';
+        this.search(el, '');
       }
-      const n = zones.countFor([it.p.key]);
-      const chosen = state.places.includes(it.p.key);
-      html +=
-        `<li role="option" id="opt-${i}" data-i="${i}" class="opt${n ? '' : ' is-empty'}${chosen ? ' is-chosen' : ''}${i === activeIndex ? ' is-active' : ''}" aria-selected="${i === activeIndex}">` +
-        `<span class="opt__name">${esc(it.p.name)}</span>` +
-        `<span class="opt__meta">${esc(q ? it.group : KIND_LABEL[it.p.kind] || '')}${!q && it.p.parent === 'vicecity' ? ' · Vice City' : ''}</span>` +
-        `<span class="opt__num">${n ? formatArea(n * KM2_PER_CELL) : 'rien ici'}</span></li>`;
     });
-    if (!items.length) html = `<li class="opt-none">Aucun lieu de Leonida ne s’appelle comme ça. Pas encore.</li>`;
-    list.innerHTML = html;
-    input.setAttribute('aria-activedescendant', activeIndex >= 0 ? `opt-${activeIndex}` : '');
-  };
-  const open = () => {
-    render();
-    list.hidden = false;
-    input.setAttribute('aria-expanded', 'true');
-  };
-  const close = () => {
-    list.hidden = true;
-    input.setAttribute('aria-expanded', 'false');
-  };
-  const choose = i => {
-    const it = searchItems[i];
-    if (!it) return;
-    if (!state.places.includes(it.p.key)) state.places = [...state.places, it.p.key];
-    input.value = '';
-    close();
-    refresh();
-    toast(`${it.p.name} ajouté à la zone de tirage.`);
-  };
-  input.addEventListener('focus', open);
-  input.addEventListener('input', open);
-  input.addEventListener('keydown', e => {
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      if (list.hidden) open();
-      const n = searchItems.length;
-      if (!n) return;
-      activeIndex = (activeIndex + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
-      $$('.opt', list).forEach(li => {
-        const on = +li.dataset.i === activeIndex;
-        li.classList.toggle('is-active', on);
-        li.setAttribute('aria-selected', String(on));
-        if (on) li.scrollIntoView({ block: 'nearest' });
-      });
-      input.setAttribute('aria-activedescendant', `opt-${activeIndex}`);
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      if (activeIndex >= 0) choose(activeIndex);
-    } else if (e.key === 'Escape') {
-      close();
-    }
-  });
-  list.addEventListener('pointerdown', e => {
-    const li = e.target.closest('.opt');
-    if (!li) return;
-    e.preventDefault();
-    choose(+li.dataset.i);
-  });
-  document.addEventListener('pointerdown', e => {
-    if (!e.target.closest('.search')) close();
-  });
-  input.addEventListener('blur', () => setTimeout(close, 120));
+  },
+  search(el, text) {
+    const words = fold(text.trim()).split(/\s+/).filter(Boolean);
+    const rank = it => (it.f.startsWith(words[0]) ? 0 : it.f.split(/[\s-]+/).some(w => w.startsWith(words[0])) ? 1 : 2);
+    const hits = words.length
+      ? this.pool.filter(it => words.every(w => it.f.includes(w))).sort((a, b) => rank(a) - rank(b)).slice(0, 12)
+      : [];
+    const box = $('.found', el);
+    box.hidden = !words.length;
+    box.innerHTML = hits.map(it => row(...it.r, it.from)).join('') || '<p class="none">Aucun coin de Leonida ne s’appelle comme ça.</p>';
+    el.classList.toggle('is-searching', words.length > 0);
+    tick(el);
+  },
+  update(el) {
+    $('.picked', el).innerHTML =
+      CATS.filter(c => state.cats.includes(c.key)).map(c => row('cat', c.key, c.label)).join('') +
+      state.places.map(placeOf).filter(Boolean).map(p => row('place', p.key, p.name)).join('');
+  },
+};
+
+DRAWERS.spots = {
+  build() {},
+  update(el) {
+    const day = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
+    el.innerHTML = spots.length
+      ? spots.map((s, i) =>
+          `<button type="button" class="row" data-spot="${i}"><span class="row__label">${esc(s.name)}</span>` +
+          `<span class="row__note">${esc([TERRAIN[s.t]?.label, s.county !== s.name && s.county].filter(Boolean).join(', '))}</span><span class="num">n° ${s.n}, ${day.format(new Date(s.at))}</span></button>`,
+        ).join('') + '<p class="none"><button type="button" class="link" id="forget">Tout oublier</button></p>'
+      : '<p class="none">Personne n’est encore tombé. Les dix, vingt, quarante derniers largages s’afficheront ici.</p>';
+  },
+};
+
+// Coche ce qui est choisi et affiche ce que chaque choix donnerait.
+function tick(el) {
+  const res = zones.last;
+  for (const b of $$('[data-kind]', el)) {
+    const { kind, key } = b.dataset;
+    let on, n;
+    if (kind === 'terrain') [on, n] = [state.terrains.includes(+key), res.tAll[key]];
+    else if (kind === 'side') [on, n] = [state.terrains.includes(key), sum(res.tAll, SIDES[key].ids)];
+    else if (kind === 'cat') [on, n] = [state.cats.includes(key), res.catCount[zones.catKeys.indexOf(key)]];
+    else if (kind === 'place') [on, n] = [state.places.includes(key), zones.countFor(expand({ ...state, places: [key] }).places)];
+    else if (kind === 'condition') [on, n] = [!!(state.flags & key), state.flags & key ? res.total : res.flagCount[Math.log2(key)]];
+    else on = state.balance;
+    b.setAttribute('aria-checked', String(on));
+    const num = $('.num', b);
+    if (n !== undefined) num.textContent = area(n);
+    b.classList.toggle('is-dry', n === 0);
+  }
 }
 
-// ------------------------------------------------------------ calcul et affichage des comptes
+function open(name) {
+  opened = name;
+  const el = $('#drawer');
+  for (const d of $$('.drawer > section')) d.hidden = d.dataset.name !== name;
+  if (name) {
+    let sec = $(`section[data-name="${name}"]`, el);
+    if (!sec) {
+      sec = document.createElement('section');
+      sec.dataset.name = name;
+      el.append(sec);
+      DRAWERS[name].build(sec);
+    }
+    DRAWERS[name].update?.(sec);
+    tick(sec);
+    el.scrollTop = 0;
+  }
+  for (const a of $$('#phrase [data-open]')) a.setAttribute('aria-expanded', String(a.dataset.open === name));
+  $('#spots').setAttribute('aria-expanded', String(name === 'spots'));
+  document.body.classList.toggle('has-drawer', !!name);
+}
+
+// ------------------------------------------------------------ l'eau
+
+const total = n => `<b>${n}</b>`;
+function stat(res) {
+  if (!res.total) return `${total('0 km²')} Ces envies ne se croisent nulle part. Lâches-en une.`;
+  const n = total(formatArea(res.km2));
+  if (!res.wet) return `${n} au sec. Tout le reste est sous l’eau.`;
+  if (res.wet === res.total) return `${n} de flotte. Prends une bouée.`;
+  return `${n} en vue, dont ${area(res.wet)} dans l’eau.`;
+}
+
+// L'eau couvre ce qui n'est pas tirable, ou se retire pour qu'on voie où l'on est tombé.
+function water(low) {
+  ebbed = low;
+  view.ebb(low);
+}
 
 function refresh() {
   const res = zones.evaluate(expand(state));
-  view.paintVeil(zones.mask);
-  view.setSeaVeiled(res.tElig[1] < zones.meta.terrainCounts[1] * 0.5);
+  view.show(zones.mask, res);
+  water(false);
   store.set('filters', state);
-
-  $$('[data-domain-pick]').forEach(b => b.setAttribute('aria-checked', String(b.dataset.domainPick === state.domain)));
-  const picked = state.terrains.filter(t => DOMAINS[state.domain].includes(t));
-  $('#terrain-note').textContent =
-    picked.length === 0
-      ? DOMAIN_NOTE[state.domain]
-      : picked.length === 1
-        ? `Un seul milieu coché\u00a0: ${TERRAINS.find(t => t.id === picked[0]).label.toLowerCase()}.`
-        : state.balance
-          ? 'Chaque milieu coché a la même chance de sortir.'
-          : 'Tirage au prorata de la surface.';
-  $('#balance').checked = state.balance;
-  $('#balance-row').classList.toggle('is-off', picked.length < 2);
-
-  for (const b of $$('.tag')) {
-    const kind = b.dataset.kind;
-    const key = b.dataset.key;
-    let on = false;
-    let n = 0;
-    if (kind === 'terrain') {
-      const t = +key;
-      const visible = state.domain === 'any' || b.dataset.domain === state.domain;
-      b.hidden = !visible;
-      on = state.terrains.includes(t);
-      n = res.tAll[t];
-    } else if (kind === 'place') {
-      on = state.places.includes(key);
-      const r = REGIONS.find(r => r.key === key);
-      n = zones.countFor(r ? r.from : [key]);
-    } else if (kind === 'cat') {
-      on = state.cats.includes(key);
-      n = res.catCount[zones.catKeys.indexOf(key)] || 0;
-    } else if (kind === 'flag') {
-      const bit = +b.dataset.bit;
-      on = (state.flags & bit) !== 0;
-      n = on ? res.total : res.flagCount[31 - Math.clz32(bit)];
-    }
-    const area = formatArea(n * KM2_PER_CELL);
-    b.setAttribute('aria-pressed', String(on));
-    b.classList.toggle('is-empty', n === 0);
-    $('.tag__num', b).textContent = n ? area : '—';
-    b.setAttribute('aria-label', `${b._label}, ${n ? area + ' possibles' : 'aucune case possible'}`);
+  writePhrase();
+  $('#stat').innerHTML = stat(res) + (pristine() ? '' : ' <button type="button" class="link" id="reset">Tout effacer</button>');
+  $('#go').classList.toggle('is-stuck', !res.total);
+  $('#spots').textContent = spots.length ? `Points de chute (${spots.length})` : 'Points de chute';
+  const sec = opened && $(`section[data-name="${opened}"]`);
+  if (sec) {
+    DRAWERS[opened].update?.(sec);
+    tick(sec);
   }
-
-  // lieux choisis via la recherche (les régions et comtés ont leurs étiquettes)
-  const chipKeys = new Set([...REGIONS.map(r => r.key), ...zones.places.filter(p => p.kind === 'county').map(p => p.key)]);
-  const chosen = state.places.filter(k => !chipKeys.has(k));
-  $('#picked').innerHTML = chosen
-    .map(k => {
-      const p = zones.byKey.get(k);
-      if (!p) return '';
-      return `<button type="button" class="sticker" data-unpick="${esc(k)}" aria-label="Retirer ${esc(p.name)}">${esc(p.name)}<span aria-hidden="true">${ICONS.close}</span></button>`;
-    })
-    .join('');
-  $('#where-note').textContent = state.places.length
-    ? `${state.places.length} lieu${state.places.length > 1 ? 'x' : ''} cumulé${state.places.length > 1 ? 's' : ''} : le spot tombera dans l’un d’eux.`
-    : 'Rien de choisi : partout à Leonida.';
-
-  // enseigne du bas
-  const empty = res.total === 0;
-  $('#stat-area').textContent = empty ? 'Plus de place' : `≈ ${formatArea(res.km2)}`;
-  $('#stat-share').textContent = empty
-    ? 'Aucune case ne colle à tous ces filtres. Lâche un peu de lest.'
-    : `soit ${pct(res.share)} ${SHARE_OF[res.domain]}, ${res.total.toLocaleString('fr-FR')} cases de 16 m`;
-  $('#vacancy').classList.toggle('is-full', empty);
-  $('#draw').disabled = empty || busy;
-  $('#sheet-summary').textContent = summary(res);
 }
 
-function pct(x) {
-  const v = x * 100;
-  if (v >= 99.95) return '100 %';
-  if (v < 0.1) return 'moins de 0,1 %';
-  return `${v.toLocaleString('fr-FR', { maximumFractionDigits: v < 10 ? 1 : 0 })} %`;
+function choose(b) {
+  state = after(b.dataset.kind, b.dataset.key);
+  hideCard();
+  refresh();
 }
 
-function summary(res) {
-  const parts = [DOMAIN_LABEL[state.domain]];
-  if (state.terrains.length) parts.push(state.terrains.map(t => TERRAINS.find(x => x.id === t)?.label).join(', '));
-  if (state.places.length) {
-    const names = state.places.map(k => REGIONS.find(r => r.key === k)?.name || zones.byKey.get(k)?.name || k);
-    parts.push(names.length > 2 ? `${names.slice(0, 2).join(', ')} +${names.length - 2}` : names.join(', '));
-  }
-  const extra = state.cats.length + OPTIONS.filter(o => state.flags & o.bit).length;
-  if (extra) parts.push(`${extra} condition${extra > 1 ? 's' : ''}`);
-  return `${parts.join(' · ')} — ${res.total ? formatArea(res.km2) : 'rien'}`;
-}
-
-// ------------------------------------------------------------ le tirage
-
-// Où poser le spot à l'écran pour que la carte postale ne le cache pas.
-// Sur ordinateur, la carte postale fait 660 px de large ; sur une petite carte, elle rapetisse
-// pour laisser au moins 30 % de la hauteur et 40 px de large à l'épingle.
-const CARD_W = 660;
-let cardNatH = 400; // hauteur de la carte postale et de ses boutons avant réduction, mesurée à chaque tirage
-const cardScale = (size, natH = cardNatH) => Math.min(1, (size.x - 40) / CARD_W, (size.y * 0.7) / natH);
-
-function fitCard() {
-  const slot = $('#card');
-  if (slot.hidden || isCompact()) {
-    slot.style.removeProperty('--s');
-    return;
-  }
-  cardNatH = slot.offsetHeight || cardNatH;
-  slot.style.setProperty('--s', cardScale(view.map.getSize()).toFixed(3));
-}
-
-// Où poser l'épingle à l'écran pour que ni la carte postale, ni le carnet, ni le zoom ne la cachent.
-function spotScreenAnchor() {
-  const size = view.map.getSize();
-  if (isCompact()) {
-    const top = view.map.getContainer().getBoundingClientRect().top;
-    const cardTop = window.innerHeight * 0.42; // la carte postale occupe au plus 58 % du bas
-    return [size.x / 2, Math.max(70, (cardTop - top) / 2 + 20)];
-  }
-  const box = view.map.getContainer().getBoundingClientRect();
-  const rel = el => {
-    const r = el?.getBoundingClientRect();
-    return r && r.width ? [r.left - box.left, r.top - box.top, r.right - box.left, r.bottom - box.top] : null;
+// Au survol d'un choix, la carte montre ce qu'il donnerait. Juste après un clic, on laisse le résultat en place.
+function previews(panel) {
+  let timer = 0;
+  let muted = null;
+  let shown = false;
+  const target = e => (e.pointerType === 'mouse' ? e.target.closest('[data-kind]') : null);
+  const same = (a, b) => a && b && a.dataset.kind === b.dataset.kind && a.dataset.key === b.dataset.key;
+  const restore = () => {
+    if (!shown) return;
+    shown = false;
+    view.show(zones.mask, zones.last);
+    view.ebb(ebbed);
   };
-  // La carte postale arrive après le vol : on réserve sa place, en bas à gauche.
-  const s = cardScale(size);
-  const ch = cardNatH * s;
-  const obstacles = [[20, size.y - 20 - ch, 20 + CARD_W * s, size.y - 20], rel($('#carnet-btn')), rel($('.zoombox'))].filter(Boolean);
-  const aim = [size.x * 0.62, size.y * 0.42];
-  let best = [size.x / 2, Math.max(72, (size.y - 20 - ch) / 2 + 30)]; // au pire : au-dessus de la carte postale
-  let bestScore = -Infinity;
-  for (let y = 72; y <= size.y - 14; y += 12) {
-    for (let x = 30; x <= size.x - 30; x += 12) {
-      const pin = [x - 26, y - 68, x + 26, y + 10]; // l'épingle, ses ondes et un peu d'air
-      let room = Math.min(pin[0], pin[1], size.x - pin[2], size.y - pin[3]);
-      for (const o of obstacles) {
-        const dx = Math.max(o[0] - pin[2], pin[0] - o[2], 0);
-        const dy = Math.max(o[1] - pin[3], pin[1] - o[3], 0);
-        room = Math.min(room, dx || dy ? Math.hypot(dx, dy) : -1);
-      }
+  panel.addEventListener('pointerover', e => {
+    const b = target(e);
+    if (!b || b.contains(e.relatedTarget) || busy) return;
+    clearTimeout(timer);
+    if (same(b, muted)) return;
+    muted = null;
+    timer = setTimeout(() => {
+      const next = expand(after(b.dataset.kind, b.dataset.key));
+      preview ||= new Uint8Array(zones.N);
+      view.show(preview, zones.evaluate(next, preview));
+      view.ebb(false);
+      shown = true;
+    }, 70);
+  });
+  panel.addEventListener('pointerout', e => {
+    const b = target(e);
+    if (!b || b.contains(e.relatedTarget)) return;
+    clearTimeout(timer);
+    timer = setTimeout(restore, 90);
+  });
+  panel.addEventListener('click', e => {
+    const b = e.target.closest('[data-kind]');
+    if (!b) return;
+    clearTimeout(timer);
+    shown = false;
+    muted = b;
+    choose(b);
+  });
+}
+let preview = null;
+
+// ------------------------------------------------------------ le largage
+
+const CARD = { w: 540, h: 428 }; // la carte postale et ses boutons, à taille normale (voir style.css)
+
+// La carte postale rapetisse sur les petits écrans, pour laisser de la place au point de chute.
+function cardBox(size) {
+  const s = small() ? Math.min(1, (size.x - 20) / CARD.w) : Math.min(1, (size.x - 40) / CARD.w, (size.y * 0.62) / CARD.h);
+  return { s, w: CARD.w * s, h: CARD.h * s };
+}
+
+const boxIn = (el, base) => {
+  const r = el.getBoundingClientRect();
+  return r.width ? [r.left - base.left, r.top - base.top, r.right - base.left, r.bottom - base.top] : null;
+};
+
+// Où poser le point de chute à l'écran pour que ni la carte postale ni les boutons ne le cachent.
+function landing() {
+  const size = view.map.getSize();
+  const base = view.map.getContainer().getBoundingClientRect();
+  const { w, h } = cardBox(size);
+  if (small()) {
+    const free = Math.min(size.y, window.innerHeight - h - 24 - base.top);
+    return [size.x / 2, Math.max(60, free / 2 + 12)];
+  }
+  const blocks = [[size.x - 28 - w, size.y - 28 - h, size.x - 28, size.y - 28], boxIn($('#go'), base), boxIn($('.zoom'), base)].filter(Boolean);
+  const aim = [size.x * 0.4, size.y * 0.38];
+  let best = [size.x / 2, 90];
+  let score = -Infinity;
+  for (let y = 50; y <= size.y - 50; y += 12) {
+    for (let x = 50; x <= size.x - 50; x += 12) {
+      let room = Math.min(x, y, size.x - x, size.y - y) - 30;
+      for (const b of blocks) room = Math.min(room, Math.hypot(Math.max(b[0] - x, x - b[2], 0), Math.max(b[1] - y, y - b[3], 0)) - 30);
       if (room < 0) continue;
-      const score = Math.min(room, 120) - Math.hypot(x - aim[0], y - aim[1]) * 0.05;
-      if (score > bestScore) {
-        bestScore = score;
+      const v = Math.min(room, 130) - Math.hypot(x - aim[0], y - aim[1]) * 0.08;
+      if (v > score) {
+        score = v;
         best = [x, y];
       }
     }
@@ -493,313 +387,275 @@ function spotScreenAnchor() {
   return best;
 }
 
-async function draw() {
+const closeUp = d => (d.terrain === 1 ? -2.4 : small() ? -1.8 : -1.4);
+
+async function drop() {
   if (busy) return;
   const res = zones.last;
-  if (!res || !res.total) {
-    toast('Aucun spot possible avec ces filtres.');
+  if (!res.total) {
+    $('#go').animate([{ rotate: '0deg' }, { rotate: '-5deg' }, { rotate: '4deg' }, { rotate: '0deg' }], 260);
+    toast('Aucun endroit ne colle. Lâche une envie.');
     return;
   }
   busy = true;
-  document.body.classList.add('is-drawing');
-  $('#draw').disabled = true;
+  const go = $('#go');
   hideCard();
-  if (isCompact()) setSheet(false);
+  if (small()) open(null);
+  view.lift();
+  view.show(zones.mask, res);
+  water(false);
 
-  const final = zones.pick();
-  const desc = zones.describe(final.x, final.y);
-  const spot = record(final, desc);
-  const cropping = view.crop(spot.x, spot.y, 720, 400, 3).catch(() => null);
-
+  const shape = view.flood.shape;
+  const p = zones.pick((x, y) => view.contours.contains(shape, x, y));
+  const desc = zones.describe(p.x, p.y);
+  const spot = { x: p.x, y: p.y, n: ++counter, at: Date.now(), t: desc.terrain, name: title(desc), county: desc.county?.name || '' };
+  const photo = snapshot(spot);
   try {
-    if (motionOK()) {
-      await view.frame(res.bbox, isCompact() ? [30, 30] : [60, 60], 0.6);
-      const n = 9;
-      for (let k = 0; k < n; k++) {
-        const p = zones.teaser();
-        if (p) view.blip(p.x, p.y);
-        await wait(60 + k * 14);
-      }
-      view.blip(final.x, final.y, true);
-      await wait(260);
-      view.clearBlips();
+    if (calm()) {
+      await view.flyTo(spot.x, spot.y, closeUp(desc), landing());
+      water(true);
+    } else {
+      await view.frame(res.bbox);
+      go.classList.add('is-winding');
+      await view.closeIn(spot.x, spot.y, 900);
+      const to = landing();
+      const base = view.map.getContainer().getBoundingClientRect();
+      const falling = fall(go, { x: base.left + to[0], y: base.top + to[1] }, 1800);
+      go.classList.replace('is-winding', 'is-gone');
+      $('.go__hub').textContent = 'Largué';
+      await wait(200);
+      water(true);
+      await Promise.all([falling, view.flyTo(spot.x, spot.y, closeUp(desc), to, 1.55)]);
     }
-    const zoom = desc.terrain === 1 ? -2.5 : -1.5;
-    await view.flyTo(spot.x, spot.y, zoom, spotScreenAnchor(), motionOK() ? 1.15 : 0);
-    view.drop(spot.x, spot.y, { onClick: () => openCard(), label: bigName(desc) });
-    view.markCell(desc.cell);
-    await showCard(spot, desc, await cropping);
+    settle(spot, desc);
+    remember(spot);
+    await showCard(spot, desc, await photo);
   } finally {
+    go.classList.remove('is-winding', 'is-gone');
+    $('.go__hub').textContent = 'Larguer';
     busy = false;
-    document.body.classList.remove('is-drawing');
-    $('#draw').disabled = !zones.last?.total;
   }
 }
 
-function record(p, desc) {
-  counter += 1;
+// La photo du recto, à la taille exacte où elle s'affiche (voir .photo dans style.css).
+function snapshot({ x, y }) {
+  const density = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+  return aerial(zones, x, y, 516 * density, 290 * density, density);
+}
+
+function settle(spot, desc) {
+  view.land(spot.x, spot.y, { label: title(desc), onClick: reopen });
+}
+
+function remember(spot) {
+  spots = [spot, ...spots].slice(0, 40);
   store.set('counter', counter);
-  const spot = { x: p.x, y: p.y, n: counter, at: Date.now(), t: desc.terrain, name: bigName(desc), county: desc.county?.name || '' };
-  carnet = [spot, ...carnet].slice(0, 40);
-  store.set('carnet', carnet);
-  renderCarnet();
-  setHash(spot);
-  return spot;
-}
-
-function setHash(spot) {
-  const h = `#spot-${spot.x}-${spot.y}`;
-  ownHash = h;
+  store.set('carnet', spots);
+  trail();
+  $('#spots').textContent = `Points de chute (${spots.length})`;
+  if (opened === 'spots') open('spots');
+  ownHash = `#spot-${spot.x}-${spot.y}`;
   try {
-    history.replaceState(null, '', h);
+    history.replaceState(null, '', ownHash);
   } catch {
-    try {
-      location.replace(h);
-    } catch {
-      /* certains cadres interdisent de toucher à l'adresse */
-    }
+    location.replace(ownHash);
   }
 }
 
-function shareURL(spot) {
-  return `${location.href.split('#')[0]}#spot-${spot.x}-${spot.y}`;
+const trail = () => view.showTrail(spots.slice(1), s => revisit(s));
+
+async function revisit(spot, animate = true) {
+  if (busy) return;
+  hideCard();
+  if (small()) open(null);
+  const desc = zones.describe(spot.x, spot.y);
+  const photo = snapshot(spot);
+  view.lift();
+  water(true);
+  await view.flyTo(spot.x, spot.y, closeUp(desc), landing(), animate ? 1 : 0);
+  settle(spot, desc);
+  await showCard(spot, desc, await photo);
 }
 
-// ------------------------------------------------------------ carte postale
+// ------------------------------------------------------------ la carte postale
 
-async function showCard(spot, desc, crop) {
-  if (cropURL && cropURL !== crop) URL.revokeObjectURL(cropURL);
-  cropURL = crop;
+let turning = 0;
+
+async function showCard(spot, desc, photo) {
   current = { spot, desc };
   const slot = $('#card');
-  slot.innerHTML =
-    renderPostcard(spot, desc, crop) +
-    `<div class="pc-actions">
-      <button type="button" class="btn" data-act="copy">${ICONS.link}<span>Copier le lien</span></button>
-      <button type="button" class="btn" data-act="zoom">${ICONS.zoom}<span>Zoomer</span></button>
-      <button type="button" class="btn btn--sun" data-act="again">${ICONS.dice}<span>Encore !</span></button>
-    </div>
-    <button type="button" class="pc-close" data-act="close" aria-label="Fermer la carte postale">${ICONS.close}</button>`;
+  const card = postcard(spot, desc, photo);
+  slot.replaceChildren(card);
+  slot.insertAdjacentHTML(
+    'beforeend',
+    `<div class="tabs"><button type="button" data-act="turn">Retourner</button><button type="button" data-act="copy">Copier le lien</button>` +
+      `<button type="button" data-act="zoom" class="wide">Voir de près</button><button type="button" data-act="again" class="thumb">Relarguer</button><button type="button" data-act="close">Fermer</button></div>`,
+  );
   slot.hidden = false;
-  slot.classList.remove('is-in');
-  void slot.offsetWidth;
-  slot.classList.add('is-in');
   document.body.classList.add('has-card');
   fitCard();
+  card.addEventListener('click', () => turn());
+  clearTimeout(turning);
+  if (calm()) return turn(true);
+
+  // elle sort du point de chute
+  const at = view.screen(spot.x, spot.y);
+  const base = view.map.getContainer().getBoundingClientRect();
+  const r = slot.getBoundingClientRect();
+  const dx = base.left + at.x - (r.left + r.width / 2);
+  const dy = base.top + at.y - (r.top + r.height / 2);
+  slot.animate(
+    [{ translate: `${dx}px ${dy}px`, scale: 0.06, rotate: '-14deg' }, { translate: '0 0', scale: 1, rotate: '0deg' }],
+    { duration: 520, easing: 'cubic-bezier(.2,.8,.2,1)' },
+  );
+  turning = setTimeout(() => turn(true), 2100);
+}
+
+function turn(back) {
+  clearTimeout(turning);
+  $('#card .turn')?.classList.toggle('is-back', back);
 }
 
 function hideCard() {
-  const slot = $('#card');
-  slot.classList.remove('is-in');
-  slot.hidden = true;
+  clearTimeout(turning);
+  $('#card').hidden = true;
   document.body.classList.remove('has-card');
 }
 
-function openCard() {
-  if (current) showCard(current.spot, current.desc, cropURL);
+function reopen() {
+  if (busy) return;
+  water(true);
+  $('#card').hidden = false;
+  document.body.classList.add('has-card');
 }
 
-async function showSpot(spot, { animate = true } = {}) {
-  const desc = zones.describe(spot.x, spot.y);
-  hideCard();
-  const crop = view.crop(spot.x, spot.y, 720, 400, 3).catch(() => null);
-  await view.flyTo(spot.x, spot.y, desc.terrain === 1 ? -2.5 : -1.5, spotScreenAnchor(), animate && motionOK() ? 1 : 0);
-  view.drop(spot.x, spot.y, { onClick: () => openCard(), label: bigName(desc) });
-  view.markCell(desc.cell);
-  await showCard(spot, desc, await crop);
+function fitCard() {
+  $('#card').style.setProperty('--s', cardBox(view.map.getSize()).s.toFixed(3));
 }
 
-async function cardAction(act) {
-  if (!current) return;
-  const { spot } = current;
-  if (act === 'close') hideCard();
-  else if (act === 'again') draw();
-  else if (act === 'zoom') view.flyTo(spot.x, spot.y, 0, spotScreenAnchor(), motionOK() ? 0.9 : 0);
-  else if (act === 'copy') {
-    const url = shareURL(spot);
-    try {
-      await navigator.clipboard.writeText(url);
-      toast('Lien copié. Envoie-le à ta bande.');
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = url;
-      ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      let ok = false;
-      try {
-        ok = document.execCommand('copy');
-      } catch {
-        ok = false;
-      }
-      ta.remove();
-      toast(ok ? 'Lien copié.' : `Copie bloquée par le navigateur : ${url}`);
-    }
+async function copyLink({ x, y }) {
+  // Dans claude.ai, la page vit dans un cadre dont l'adresse ne mène nulle part : on donne celle de l'artefact.
+  const framed = /claudeusercontent\.com$/.test(location.hostname);
+  const url = `${framed ? document.documentElement.dataset.artifact : location.href.split('#')[0]}#spot-${x}-${y}`;
+  try {
+    await navigator.clipboard.writeText(url);
+    toast('Lien copié.');
+  } catch {
+    toast(`Copie refusée par le navigateur. Le lien : ${url}`, 9000);
   }
 }
 
-// ------------------------------------------------------------ carnet de route
+const ACTS = {
+  turn: () => turn(),
+  copy: () => copyLink(current.spot),
+  zoom: () => view.flyTo(current.spot.x, current.spot.y, 0, landing(), 0.9),
+  again: () => drop(),
+  close: hideCard,
+};
 
-function renderCarnet() {
-  $('#carnet-count').textContent = carnet.length;
-  const list = $('#carnet-list');
-  if (!carnet.length) {
-    list.innerHTML = `<li class="carnet__empty">Aucun spot pour l’instant. Le carnet se remplit à chaque tirage.</li>`;
-  } else {
-    const fmt = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-    list.innerHTML = carnet
-      .map((s, i) => {
-        const t = TERRAINS.find(t => t.id === s.t);
-        return `<li><button type="button" class="carnet__item" data-i="${i}" style="--tone:${TONE[t?.key] || '#FFF3E1'}">
-          <span class="carnet__ico" aria-hidden="true">${ICONS[t?.key] || ICONS.ocean}</span>
-          <span class="carnet__name">${esc(s.name)}<small>${esc(t?.label || '')}${s.county ? '\u00a0· ' + esc(s.county) : ''}</small></span>
-          <span class="carnet__meta">N°${String(s.n).padStart(4, '0')}<small>${esc(fmt.format(new Date(s.at)))}</small></span>
-        </button></li>`;
-      })
-      .join('');
-  }
-  if (view) view.showTrail(carnet.slice(1), s => showSpot(s));
-}
-
-function setCarnet(open) {
-  const el = $('#carnet');
-  el.hidden = !open;
-  $('#carnet-btn').setAttribute('aria-expanded', String(open));
-  if (open) $('.carnet__close', el).focus();
-}
-
-// ------------------------------------------------------------ divers
+// ------------------------------------------------------------ le reste
 
 let toastTimer = 0;
-function toast(msg) {
+function toast(msg, ms = 3000) {
   const el = $('#toast');
   el.textContent = msg;
   el.classList.add('is-on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('is-on'), 3200);
+  toastTimer = setTimeout(() => el.classList.remove('is-on'), ms);
 }
 
-function setSheet(open) {
-  document.body.classList.toggle('sheet-open', open);
-  $('#sheet-toggle').setAttribute('aria-expanded', String(open));
-}
-
-function readout(x, y) {
-  const el = $('#readout');
-  if (x == null || x < 0 || y < 0 || x >= zones.width || y >= zones.height) {
-    el.innerHTML = `<span class="dim">${isCompact() ? 'Touche la carte pour lire le terrain.' : 'Survole la carte pour lire le terrain.'}</span>`;
-    return;
-  }
+// Ce qu'il y a sous le pointeur, dans le coin de la carte.
+function here(e) {
+  const el = $('#here');
+  const x = e?.latlng.lng;
+  const y = -e?.latlng.lat;
+  if (!(x >= 0 && y >= 0 && x < zones.width && y < zones.height)) return void (el.hidden = true);
   const i = zones.indexAt(x, y);
-  const t = TERRAINS.find(t => t.id === zones.terrain[i]);
-  const area = zones.byId[zones.area[i]];
-  const poi = zones.byId[zones.poi[i]];
-  const county = zones.byId[zones.county[i]];
-  const pc = posterCellOf(x, y);
-  const bits = [poi?.name, area?.name, county?.name].filter(Boolean);
-  el.innerHTML =
-    `<b class="mono">${pc}</b>` +
-    (t ? `<span class="readout__t" style="--tone:${TONE[t.key]}">${esc(t.label)}</span>` : '') +
-    `<span class="readout__where">${esc(bits.join(' · ') || 'Lieu-dit sans nom')}</span>`;
+  const names = [zones.poi, zones.area, zones.county].map(plane => zones.byId[plane[i]]?.name).filter(Boolean);
+  el.textContent = [TERRAIN[zones.terrain[i]].label, ...new Set(names.slice(0, 2))].join(', ');
+  el.hidden = false;
 }
 
-function posterCellOf(x, y) {
-  const { colLines, rowLines } = zones.meta.poster;
-  let col = 1;
-  for (const v of colLines) if (x >= v) col++;
-  let row = 0;
-  for (const v of rowLines) if (y >= v) row++;
-  return String.fromCharCode(65 + row) + col;
-}
-
-function parseHash() {
+function hashSpot() {
   const m = /^#spot-(\d{1,4})-(\d{1,4})$/.exec(location.hash);
-  if (!m) return null;
-  const x = +m[1];
-  const y = +m[2];
-  if (x >= zones.width || y >= zones.height) return null;
-  return { x, y };
+  return m && +m[1] < zones.width && +m[2] < zones.height ? { x: +m[1], y: +m[2] } : null;
 }
 
-// ------------------------------------------------------------ démarrage
+async function visitHash(animate) {
+  const s = hashSpot();
+  if (!s || busy || location.hash === ownHash) return;
+  const known = spots.find(k => k.x === s.x && k.y === s.y);
+  await revisit(known || { ...s, n: Math.max(1, counter), at: Date.now() }, animate);
+}
+
+function listen() {
+  $('#go').addEventListener('click', drop);
+  $('#phrase').addEventListener('click', e => {
+    const a = e.target.closest('[data-open]');
+    if (!a) return;
+    e.preventDefault();
+    open(opened === a.dataset.open ? null : a.dataset.open);
+  });
+  $('#phrase').addEventListener('keydown', e => {
+    if (e.key === ' ' && e.target.dataset.open) {
+      e.preventDefault();
+      e.target.click();
+    }
+  });
+  $('#spots').addEventListener('click', () => open(opened === 'spots' ? null : 'spots'));
+  $('#done').addEventListener('click', () => open(null));
+  $('.plane').addEventListener('click', e => {
+    if (e.target.id === 'reset') {
+      state = clean(null);
+      hideCard();
+      refresh();
+    } else if (e.target.id === 'forget') {
+      spots = [];
+      store.set('carnet', spots);
+      trail();
+      refresh();
+    } else if (e.target.closest('[data-spot]')) revisit(spots[e.target.closest('[data-spot]').dataset.spot]);
+  });
+  previews($('#drawer'));
+  $('#card').addEventListener('click', e => ACTS[e.target.closest('[data-act]')?.dataset.act]?.());
+  $('#zoom-in').addEventListener('click', () => view.map.zoomIn(0.5));
+  $('#zoom-out').addEventListener('click', () => view.map.zoomOut(0.5));
+  $('#zoom-home').addEventListener('click', () => view.home(true));
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || busy) return;
+    if (document.body.classList.contains('has-card')) hideCard();
+    else if (opened) open(null);
+  });
+  view.map.on('mousemove', here);
+  view.map.on('mouseout', () => here(null));
+  view.map.on('resize', fitCard);
+  window.addEventListener('hashchange', () => visitHash(true));
+}
 
 async function boot() {
-  const status = $('#boot');
+  $('#name').insertAdjacentHTML('afterbegin', canopy(30));
+  $('#gores').innerHTML = `<svg viewBox="-100 -100 200 200" focusable="false">${gores()}</svg>`;
   try {
-    if (!window.L) throw new Error('Leaflet n’a pas pu être chargé.');
     zones = await loadZones('data/');
     view = new MapView($('#map'), zones);
-    view.attachRulers($('#ruler-x'), $('#ruler-y'));
-    buildPanel();
+    listen();
     refresh();
-    renderCarnet();
-    readout(null);
-
-    $('#draw').addEventListener('click', draw);
-    $('#card').addEventListener('click', e => {
-      const b = e.target.closest('[data-act]');
-      if (b) cardAction(b.dataset.act);
-    });
-    $('#zoom-in').addEventListener('click', () => view.map.zoomIn(0.5));
-    $('#zoom-out').addEventListener('click', () => view.map.zoomOut(0.5));
-    $('#zoom-home').addEventListener('click', () => view.home(true));
-    $('#carnet-btn').addEventListener('click', () => setCarnet($('#carnet').hidden));
-    $('#carnet').addEventListener('click', e => {
-      if (e.target.closest('.carnet__close')) return setCarnet(false);
-      if (e.target.closest('.carnet__clear')) {
-        carnet = [];
-        store.set('carnet', carnet);
-        renderCarnet();
-        return toast('Carnet vidé.');
-      }
-      const it = e.target.closest('.carnet__item');
-      if (it) {
-        setCarnet(false);
-        showSpot(carnet[+it.dataset.i]);
-      }
-    });
-    document.addEventListener('keydown', e => {
-      if (e.key === 'Escape') {
-        if (!$('#carnet').hidden) setCarnet(false);
-        else if (document.body.classList.contains('has-card')) hideCard();
-      }
-    });
-
-    let raf = 0;
-    view.map.on('mousemove', e => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => readout(e.latlng.lng, -e.latlng.lat));
-    });
-    view.map.on('mouseout', () => readout(null));
-    view.map.on('click', e => readout(e.latlng.lng, -e.latlng.lat));
-    view.map.on('resize', fitCard);
-
-    status.hidden = true;
-    document.body.classList.add('is-ready');
-
-    const openShared = async animate => {
-      const shared = parseHash();
-      if (!shared || busy || location.hash === ownHash) return;
-      if (current && current.spot.x === shared.x && current.spot.y === shared.y) return;
-      await showSpot({ ...shared, n: counter || 1, at: Date.now() }, { animate });
-    };
-    window.addEventListener('hashchange', () => openShared(true));
-    await openShared(false);
+    trail();
+    if (!small()) open('terrain');
+    $('#go').disabled = false;
+    document.body.classList.remove('is-loading');
+    await visitHash(false);
   } catch (err) {
     console.error(err);
-    status.hidden = false;
-    status.classList.add('is-error');
-    $('.boot__msg', status).textContent = `La carte n’a pas voulu s’ouvrir : ${err.message}`;
+    $('#stat').textContent = `La carte n’a pas voulu s’ouvrir : ${err.message}`;
   }
 }
 
 const hot = window.claude?.hot;
 const start = data => {
-  if (data && data.filters) state = sanitize(data.filters);
+  if (data?.filters) state = clean(data.filters);
   hot?.snapshot?.(() => ({ filters: state }));
   boot();
 };
 if (hot?.ready) hot.ready(start);
-else start(hot?.data ?? {});
+else start(hot?.data);

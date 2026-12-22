@@ -1,105 +1,270 @@
 // La carte : Leaflet en repère « poster », 1 unité = 1 px du poster à pleine résolution.
 // Latitude = −y, longitude = x. Le niveau de zoom 0 affiche le poster à 100 %.
 
+import { Contours } from './contours.js';
+import { canopy } from './canopy.js';
+
 const L = window.L;
 const TILE = 512;
-const SEA = '#00A9C7';
-// voile posé sur ce qui ne correspond pas aux filtres : encre du lagon, à 58 %
-const VEIL = ((148 << 24) | (53 << 16) | (46 << 8) | 11) >>> 0;
+const FLOOD = 'rgba(0, 145, 174, .8)'; // l'eau qui recouvre ce qui n'est pas tirable
+const SHALLOW = 'rgba(190, 246, 240, .34)'; // et l'eau où l'on peut tomber
 
-// Un ImageOverlay qui accepte un <canvas> : on le repeint sans réencoder d'image.
-const CanvasOverlay = L.ImageOverlay.extend({
-  _initImage() {
-    const el = (this._image = this._url);
-    L.DomUtil.addClass(el, 'leaflet-image-layer');
-    if (this._zoomAnimated) L.DomUtil.addClass(el, 'leaflet-zoom-animated');
-    if (this.options.className) L.DomUtil.addClass(el, this.options.className);
-    el.onselectstart = L.Util.falseFn;
-    el.onmousemove = L.Util.falseFn;
+const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// La montée des eaux : un calque dessiné à la demande, que Leaflet fait suivre pendant les zooms.
+const Flood = L.Renderer.extend({
+  options: { pane: 'overlayPane', padding: 0.2 },
+
+  initialize(view) {
+    L.Renderer.prototype.initialize.call(this, {});
+    this.view = view;
+    this.shape = null;
+  },
+
+  _initContainer() {
+    const box = (this._container = document.createElement('div'));
+    box.className = 'flood';
+    this.canvas = box.appendChild(document.createElement('canvas'));
+    this.plug = box.appendChild(document.createElement('canvas'));
+    this.plug.className = 'flood__plug';
+    this.ctx = this.canvas.getContext('2d');
+    this.layers = Array.from({ length: 5 }, () => document.createElement('canvas').getContext('2d'));
+  },
+
+  _destroyContainer() {
+    this._container.remove();
+    delete this._container;
+  },
+
+  getEvents() {
+    const events = L.Renderer.prototype.getEvents.call(this);
+    events.move = this._onMove;
+    return events;
+  },
+
+  // Pendant un glisser, on ne redessine que si la vue sort de ce qui est déjà peint.
+  _onMove() {
+    if (!this._bounds || this._map._animatingZoom || this._zoom !== this._map.getZoom()) return;
+    const p = this._map.containerPointToLayerPoint([0, 0]);
+    if (!this._bounds.contains(L.bounds(p, p.add(this._map.getSize())))) this._update();
+  },
+
+  _onZoomEnd() {},
+  _updatePaths() {},
+
+  _update() {
+    if (this._map._animatingZoom && this._bounds) return;
+    L.Renderer.prototype._update.call(this);
+    this.paint();
+  },
+
+  setShape(shape) {
+    this.shape = shape;
+    if (this._map) this.paint();
+  },
+
+  paint() {
+    const b = this._bounds;
+    if (!b) return;
+    const size = b.getSize();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.round(size.x * dpr);
+    const h = Math.round(size.y * dpr);
+    for (const cv of [this.canvas, this.plug, ...this.layers.map(c => c.canvas)]) {
+      if (cv.width !== w || cv.height !== h) {
+        cv.width = w;
+        cv.height = h;
+      }
+    }
+    for (const cv of [this.canvas, this.plug]) {
+      cv.style.width = `${size.x}px`;
+      cv.style.height = `${size.y}px`;
+    }
+    L.DomUtil.setPosition(this._container, b.min);
+
+    const { zones, contours } = this.view;
+    const scale = this._map.getZoomScale(this._map.getZoom(), 0) * dpr;
+    const origin = this._map.latLngToLayerPoint([0, 0]).subtract(b.min).multiplyBy(dpr);
+    const onMap = c => c.setTransform(scale, 0, 0, scale, origin.x, origin.y);
+    const flat = (c, mode = 'source-over') => {
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.globalCompositeOperation = mode;
+    };
+    const [zone, wet, rim, wide, plug] = this.layers;
+    const { land, water } = this.shape || {};
+
+    // La zone tirable = sa part de terre, coupée au trait de côte, plus sa part d'eau, coupée de l'autre côté.
+    // Les deux couvertures s'additionnent, donc aucune couture là où terre et eau sont tirables toutes les deux.
+    for (const [c, path, keep] of [[zone, land, 'destination-in'], [wet, water, 'destination-out']]) {
+      flat(c);
+      c.clearRect(0, 0, w, h);
+      if (!path) continue;
+      c.fillStyle = '#fff';
+      c.save();
+      onMap(c);
+      c.beginPath();
+      c.rect(0, 0, zones.width, zones.height);
+      c.clip();
+      c.fill(path, 'evenodd');
+      c.globalCompositeOperation = keep;
+      c.fill(contours.coast, 'evenodd');
+      c.restore();
+    }
+    if (water) {
+      flat(zone, 'lighter');
+      zone.drawImage(wet.canvas, 0, 0);
+    }
+
+    const c = this.ctx;
+    this.closing = false;
+    this.plug.getContext('2d').clearRect(0, 0, w, h);
+    flat(c);
+    c.clearRect(0, 0, w, h);
+    onMap(c);
+    c.fillStyle = FLOOD;
+    c.fillRect(0, 0, zones.width, zones.height);
+    flat(c, 'destination-out');
+    c.drawImage(zone.canvas, 0, 0);
+    if (water) {
+      flat(wet, 'source-in');
+      wet.fillStyle = SHALLOW;
+      wet.fillRect(0, 0, w, h);
+      flat(c);
+      c.drawImage(wet.canvas, 0, 0);
+    }
+
+    this.trim(zone, rim, wide, plug, dpr);
+    flat(c);
+    if (land || water) c.drawImage(rim.canvas, 0, 0);
+  },
+
+  // Le liseré blanc : la zone décalée tout autour, moins la zone elle-même. On le retire là où l'eau n'est qu'un filet
+  // (rivières, canaux, mares vus de loin), sinon l'intérieur des terres se couvre de gribouillis.
+  trim(zone, rim, wide, tmp, dpr) {
+    const { width: w, height: h } = this.canvas;
+    const thin = Math.max(1.1, Math.min(2, 2.6 + 0.45 * this._map.getZoom())) * dpr; // plus fin quand on voit de loin
+    const gap = 2.2 * dpr;
+    const around = (to, from, r) => {
+      to.globalCompositeOperation = 'source-over';
+      for (let k = 0; k < 12; k++) to.drawImage(from.canvas, Math.cos((k * Math.PI) / 6) * r, Math.sin((k * Math.PI) / 6) * r);
+    };
+    for (const c of [rim, wide, tmp]) {
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.globalCompositeOperation = 'source-over';
+      c.clearRect(0, 0, w, h);
+    }
+    around(tmp, zone, gap); // la zone gonflée referme les filets d'eau…
+    tmp.globalCompositeOperation = 'source-out';
+    tmp.fillStyle = '#fff';
+    tmp.fillRect(0, 0, w, h); // …il ne reste que l'eau large
+    around(wide, tmp, gap + thin + 0.5 * dpr);
+    around(rim, zone, thin);
+    rim.globalCompositeOperation = 'destination-out';
+    rim.drawImage(zone.canvas, 0, 0);
+    rim.globalCompositeOperation = 'destination-in';
+    rim.drawImage(wide.canvas, 0, 0);
+  },
+
+  // Referme l'eau autour d'un point (en px du calque) : tout est noyé, sauf la zone dans un cercle de rayon r.
+  iris(x, y, r, dpr) {
+    const [zone, , rim, , plug] = this.layers;
+    const { width: w, height: h } = this.canvas;
+    if (!this.closing) {
+      this.closing = true;
+      const c = this.ctx; // le liseré quitte le fond : il ne doit plus se voir que dans le cercle
+      c.globalCompositeOperation = 'destination-out';
+      c.drawImage(rim.canvas, 0, 0);
+      c.globalCompositeOperation = 'destination-over';
+      plug.globalCompositeOperation = 'copy';
+      plug.drawImage(rim.canvas, 0, 0);
+      plug.globalCompositeOperation = 'source-in';
+      plug.fillStyle = FLOOD;
+      plug.fillRect(0, 0, w, h);
+      c.drawImage(plug.canvas, 0, 0);
+      plug.globalCompositeOperation = 'copy';
+      plug.drawImage(zone.canvas, 0, 0);
+      plug.globalCompositeOperation = 'source-in';
+      plug.fillRect(0, 0, w, h);
+    }
+    const p = this.plug.getContext('2d');
+    p.globalCompositeOperation = 'copy';
+    p.drawImage(plug.canvas, 0, 0);
+    p.globalCompositeOperation = 'destination-out';
+    p.beginPath();
+    p.arc(x, y, r, 0, 2 * Math.PI);
+    p.fill();
+    p.globalCompositeOperation = 'source-over';
+    p.save();
+    p.clip();
+    p.drawImage(rim.canvas, 0, 0);
+    p.restore();
+    p.lineWidth = 3 * dpr;
+    p.strokeStyle = '#fff';
+    p.stroke();
   },
 });
-
-const PIN = `<svg class="pin__body" viewBox="0 0 44 58" aria-hidden="true">
-  <path d="M22 56C12 41 4 32 4 21a18 18 0 0 1 36 0c0 11-8 20-18 35z" fill="#EE6F8C" stroke="#0B2E35" stroke-width="3" stroke-linejoin="round"/>
-  <circle cx="22" cy="21" r="9.5" fill="#FFF3E1" stroke="#0B2E35" stroke-width="2.5"/>
-  <path d="m22 15.2 1.7 3.6 3.9.5-2.9 2.7.8 3.9-3.5-1.9-3.5 1.9.8-3.9-2.9-2.7 3.9-.5z" fill="#FFC845" stroke="#0B2E35" stroke-width="1.2" stroke-linejoin="round"/>
-</svg>`;
 
 export class MapView {
   constructor(el, zones) {
     this.zones = zones;
-    const W = zones.width;
-    const H = zones.height;
+    this.contours = new Contours(zones);
+    const { width: W, height: H } = zones;
     this.bounds = L.latLngBounds([-H, 0], [0, W]);
     const map = (this.map = L.map(el, {
       crs: L.CRS.Simple,
-      minZoom: -4,
+      minZoom: -4.5,
       maxZoom: 1,
-      zoomSnap: 0.25,
+      zoomSnap: 0,
       zoomDelta: 0.5,
       wheelPxPerZoomLevel: 120,
-      maxBounds: this.bounds.pad(0.1),
+      maxBounds: this.bounds.pad(0.12),
       maxBoundsViscosity: 0.9,
       zoomControl: false,
       attributionControl: false,
       bounceAtZoomLimits: false,
       keyboardPanDelta: 120,
     }));
-    this.tiles = L.tileLayer('tiles/{z}/{x}/{y}.webp', {
+    this.home();
+    L.tileLayer('tiles/{z}/{x}/{y}.webp', {
       tileSize: TILE,
       zoomOffset: 4,
       minNativeZoom: -4,
       maxNativeZoom: 0,
-      minZoom: -4,
+      minZoom: -5,
       maxZoom: 1,
       noWrap: true,
       bounds: this.bounds,
       keepBuffer: 4,
-      className: 'tiles',
     }).addTo(map);
-
-    // Voile : une case de la grille = un pixel du canvas.
-    const cv = (this.veilCanvas = document.createElement('canvas'));
-    cv.width = zones.W;
-    cv.height = zones.H;
-    const gridBounds = L.latLngBounds([-zones.H * zones.cell, 0], [0, zones.W * zones.cell]);
-    this.veil = new CanvasOverlay(cv, gridBounds, { className: 'veil', interactive: false }).addTo(map);
-    this.veilCtx = cv.getContext('2d');
-    this.veilImg = this.veilCtx.createImageData(zones.W, zones.H);
-    this.veilU32 = new Uint32Array(this.veilImg.data.buffer);
-
-    this.marker = null;
-    this.blips = L.layerGroup().addTo(map);
+    this.flood = new Flood(this).addTo(map);
     this.trail = L.layerGroup().addTo(map);
-    this.home();
+    this.marker = null;
   }
 
   ll(x, y) {
     return L.latLng(-y, x);
   }
 
-  // Hors du poster, la mer prend la teinte du voile quand la mer n'est pas tirable.
-  setSeaVeiled(on) {
-    this.map.getContainer().classList.toggle('sea-veiled', on);
-  }
-
   home(animate = false) {
-    const pad = this.homePadding || [16, 16];
-    this.map.fitBounds(this.bounds, { padding: pad, animate });
+    this.map.fitBounds(this.bounds, { padding: [8, 8], animate });
   }
 
-  paintVeil(mask) {
-    const u = this.veilU32;
-    for (let i = 0, n = mask.length; i < n; i++) u[i] = mask[i] ? 0 : VEIL;
-    this.veilCtx.putImageData(this.veilImg, 0, 0);
+  // Montre un jeu de filtres : tout ce qui n'est pas tirable passe sous l'eau.
+  show(mask, res) {
+    this.flood.setShape(res.total ? this.contours.trace(mask, res) : {});
   }
 
-  // Coordonnées de l'écran (dans le conteneur de la carte) d'un point du poster.
+  // L'eau se retire (on veut voir où l'on est tombé) ou remonte.
+  ebb(low) {
+    this.map.getContainer().classList.toggle('is-low', low);
+  }
+
+  // Coordonnées d'un point du poster, en px depuis le coin haut-gauche de la carte.
   screen(x, y) {
     return this.map.latLngToContainerPoint(this.ll(x, y));
   }
 
-  // Vole vers un point en le plaçant à `at` (px depuis le coin haut-gauche du conteneur).
+  // Vole vers un point en le plaçant à `at` (px depuis le coin haut-gauche de la carte).
   flyTo(x, y, zoom, at = null, duration = 1.1) {
     const size = this.map.getSize();
     const target = this.ll(x, y);
@@ -108,173 +273,73 @@ export class MapView {
       const off = L.point(at[0] - size.x / 2, at[1] - size.y / 2);
       center = this.map.unproject(this.map.project(target, zoom).subtract(off), zoom);
     }
-    if (duration <= 0) this.map.setView(center, zoom, { animate: false });
-    else this.map.flyTo(center, zoom, { duration, easeLinearity: 0.25 });
-    return new Promise(resolve => {
-      if (duration <= 0) return resolve();
-      const done = () => { clearTimeout(timer); resolve(); };
-      const timer = setTimeout(done, duration * 1000 + 400);
-      this.map.once('moveend', done);
-    });
+    if (duration <= 0 || reduced()) {
+      this.map.setView(center, zoom, { animate: false });
+      return Promise.resolve();
+    }
+    this.map.flyTo(center, zoom, { duration, easeLinearity: 0.25 });
+    return this.settled(duration);
   }
 
-  // Cadre une zone (x0, y0, x1, y1 en px du poster) si elle n'est pas déjà bien visible.
-  frame(bbox, padding = [40, 40], duration = 0.7) {
+  // Cadre une zone (x0, y0, x1, y1 en px du poster) si elle n'est pas déjà entièrement à l'écran.
+  frame(bbox, duration = 0.5) {
     const b = L.latLngBounds(this.ll(bbox[0], bbox[3]), this.ll(bbox[2], bbox[1]));
-    const view = this.map.getBounds();
-    const zoomNow = this.map.getZoom();
-    const zoomFit = this.map.getBoundsZoom(b, false, L.point(padding));
-    if (view.contains(b) && zoomNow <= zoomFit + 0.01) return Promise.resolve(false);
+    if (this.map.getBounds().contains(b)) return Promise.resolve();
+    this.map.flyToBounds(b, { padding: [40, 40], duration, maxZoom: Math.max(-2, this.map.getZoom()) });
+    return this.settled(duration);
+  }
+
+  settled(duration) {
     return new Promise(resolve => {
-      const done = () => { clearTimeout(timer); resolve(true); };
+      const done = () => {
+        clearTimeout(timer);
+        this.map.off('moveend', done);
+        resolve();
+      };
       const timer = setTimeout(done, duration * 1000 + 400);
-      this.map.once('moveend', done);
-      this.map.flyToBounds(b, { padding, duration, maxZoom: Math.max(zoomNow, -1) });
+      this.map.on('moveend', done);
     });
   }
 
-  blip(x, y, final = false) {
-    const icon = L.divIcon({ className: final ? 'blip blip--final' : 'blip', iconSize: [18, 18], iconAnchor: [9, 9], html: '<i></i>' });
-    const m = L.marker(this.ll(x, y), { icon, interactive: false, keyboard: false }).addTo(this.blips);
-    if (!final) setTimeout(() => this.blips.removeLayer(m), 700);
-    return m;
-  }
-
-  clearBlips() {
-    this.blips.clearLayers();
-  }
-
-  drop(x, y, { onClick, label } = {}) {
-    if (this.marker) this.map.removeLayer(this.marker);
-    const icon = L.divIcon({
-      className: 'pin',
-      iconSize: [44, 58],
-      iconAnchor: [22, 56],
-      html: `<span class="pin__sonar"></span><span class="pin__sonar pin__sonar--late"></span><span class="pin__shadow"></span>${PIN}`,
+  // L'eau se referme en cercle autour du point, jusqu'à ne laisser qu'un îlot.
+  closeIn(x, y, ms) {
+    const { flood } = this;
+    const { width: w, height: h } = flood.canvas;
+    const dpr = w / parseFloat(flood.canvas.style.width);
+    const at = this.map.latLngToLayerPoint(this.ll(x, y)).subtract(flood._bounds.min).multiplyBy(dpr);
+    const near = 34 * dpr;
+    const far = Math.max(near, Math.hypot(Math.max(at.x, w - at.x), Math.max(at.y, h - at.y)) * 0.7);
+    return new Promise(resolve => {
+      const t0 = performance.now();
+      const step = now => {
+        const t = Math.max(0, Math.min(1, (now - t0) / ms));
+        flood.iris(at.x, at.y, near + (far - near) * (1 - t) ** 3, dpr);
+        if (t < 1) requestAnimationFrame(step);
+        else resolve();
+      };
+      requestAnimationFrame(step);
     });
-    this.marker = L.marker(this.ll(x, y), { icon, keyboard: true, title: label || 'Spot tiré', riseOnHover: true, zIndexOffset: 1000 }).addTo(this.map);
+  }
+
+  // Pose la toile sur le point de chute.
+  land(x, y, { onClick, label, size = 52 } = {}) {
+    this.lift();
+    const icon = L.divIcon({ className: 'chute', iconSize: [size, size], iconAnchor: [size / 2, size / 2], html: canopy(size) });
+    this.marker = L.marker(this.ll(x, y), { icon, keyboard: true, title: label, alt: label, zIndexOffset: 1000 }).addTo(this.map);
     if (onClick) this.marker.on('click', onClick);
-    return this.marker;
   }
 
-  // Les anciens spots du carnet, en petits points.
+  lift() {
+    if (this.marker) this.map.removeLayer(this.marker);
+    this.marker = null;
+  }
+
+  // Les anciens points de chute, en petits ronds.
   showTrail(spots, onClick) {
     this.trail.clearLayers();
     for (const s of spots) {
-      const icon = L.divIcon({ className: 'crumb', iconSize: [12, 12], iconAnchor: [6, 6], html: '<i></i>' });
-      const m = L.marker(this.ll(s.x, s.y), { icon, title: s.name, keyboard: false }).addTo(this.trail);
-      m.on('click', () => onClick(s));
+      const icon = L.divIcon({ className: 'crumb', iconSize: [20, 20], iconAnchor: [10, 10] });
+      L.marker(this.ll(s.x, s.y), { icon, title: s.name, keyboard: false }).on('click', () => onClick(s)).addTo(this.trail);
     }
   }
-
-  // Règles façon poster (colonnes 1–9, lignes A–M) qui suivent la carte.
-  attachRulers(xEl, yEl) {
-    const { colLines, rowLines } = this.zones.meta.poster;
-    const W = this.zones.width;
-    const H = this.zones.height;
-    const edges = (lines, max) => [0, ...lines, max];
-    const build = (el, lines, max, label) => {
-      const e = edges(lines, max);
-      const bands = e.slice(0, -1).map((a, i) => {
-        const s = document.createElement('span');
-        s.className = 'ruler__band';
-        s.textContent = label(i);
-        el.appendChild(s);
-        return { a, b: e[i + 1], el: s };
-      });
-      const ticks = lines.map(v => {
-        const t = document.createElement('i');
-        t.className = 'ruler__tick';
-        el.appendChild(t);
-        return { v, el: t };
-      });
-      return { bands, ticks };
-    };
-    this.rx = build(xEl, colLines, W, i => String(i + 1));
-    this.ry = build(yEl, rowLines, H, i => String.fromCharCode(65 + i));
-    const update = () => this.updateRulers();
-    this.map.on('move zoom resize viewreset', update);
-    update();
-  }
-
-  updateRulers() {
-    if (!this.rx) return;
-    const size = this.map.getSize();
-    const px = v => this.map.latLngToContainerPoint(this.ll(v, 0)).x;
-    const py = v => this.map.latLngToContainerPoint(this.ll(0, v)).y;
-    const place = (r, pos, len, horiz) => {
-      for (const band of r.bands) {
-        const p0 = pos(band.a);
-        const p1 = pos(band.b);
-        const lo = Math.max(p0, 0);
-        const hi = Math.min(p1, len);
-        const show = hi - lo >= 18;
-        band.el.style.visibility = show ? 'visible' : 'hidden';
-        if (show) {
-          band.el.style.transform = horiz ? `translateX(${lo}px)` : `translateY(${lo}px)`;
-          band.el.style[horiz ? 'width' : 'height'] = `${hi - lo}px`;
-        }
-      }
-      for (const t of r.ticks) {
-        const p = pos(t.v);
-        const show = p > 0 && p < len;
-        t.el.style.visibility = show ? 'visible' : 'hidden';
-        if (show) t.el.style.transform = horiz ? `translateX(${p}px)` : `translateY(${p}px)`;
-      }
-    };
-    place(this.rx, px, size.x, true);
-    place(this.ry, py, size.y, false);
-  }
-
-  markCell(cell) {
-    if (!this.rx) return;
-    this.rx.bands.forEach((b, i) => b.el.classList.toggle('is-hit', !!cell && i === cell.col - 1));
-    this.ry.bands.forEach((b, i) => b.el.classList.toggle('is-hit', !!cell && i === cell.rowIndex));
-  }
-
-  // Compose un morceau de carte autour d'un point à partir des tuiles (pour la carte postale).
-  async crop(x, y, w, h, level = 4) {
-    const s = 2 ** (level - 4);
-    const left = Math.round(x * s - w / 2);
-    const top = Math.round(y * s - h / 2);
-    const nx = Math.ceil((this.zones.width * s) / TILE);
-    const ny = Math.ceil((this.zones.height * s) / TILE);
-    const cv = document.createElement('canvas');
-    cv.width = w;
-    cv.height = h;
-    const ctx = cv.getContext('2d');
-    ctx.fillStyle = SEA;
-    ctx.fillRect(0, 0, w, h);
-    const jobs = [];
-    for (let tx = Math.floor(left / TILE); tx <= Math.floor((left + w - 1) / TILE); tx++) {
-      for (let ty = Math.floor(top / TILE); ty <= Math.floor((top + h - 1) / TILE); ty++) {
-        if (tx < 0 || ty < 0 || tx >= nx || ty >= ny) continue;
-        jobs.push(
-          loadImage(`tiles/${level}/${tx}/${ty}.webp`).then(img => ctx.drawImage(img, tx * TILE - left, ty * TILE - top)),
-        );
-      }
-    }
-    await Promise.allSettled(jobs);
-    // virage « carte postale des années 80 » : les blancs passent à la pêche, le reste chauffe un peu
-    const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, '#FFC878');
-    g.addColorStop(1, '#FF8FB0');
-    ctx.globalCompositeOperation = 'multiply';
-    ctx.globalAlpha = 0.5;
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, w, h);
-    ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = 'source-over';
-    return new Promise(resolve => cv.toBlob(b => resolve(b ? URL.createObjectURL(b) : null), 'image/webp', 0.9));
-  }
-}
-
-function loadImage(src) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.decoding = 'async';
-    img.onload = () => resolve(img);
-    img.onerror = reject;
-    img.src = src;
-  });
 }
