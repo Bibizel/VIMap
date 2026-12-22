@@ -1,44 +1,59 @@
-# VI Map — le tireur de spots de Leonida
+# VI Map
 
-Un site qui tire un point au hasard sur la carte de Leonida (GTA 6), en respectant ce que tu demandes :
-une plage à Vice City, une forêt loin de toute route, un lagon autour des Keys, l'enceinte d'une prison…
-Chaque spot arrive sur une carte postale « Bons baisers de… » avec le lieu, le comté, un repère,
-la case du quadrillage du poster et la distance à Downtown.
+On complète une phrase, l'eau monte sur tout ce qui ne colle pas, et un parachute te pose au hasard
+dans ce qui reste au sec. Sur la carte de Leonida, l'État de GTA 6.
 
-![Aperçu de VI Map](docs/apercu.webp)
+> Largue-moi **dans une forêt**, **à Vice City ou à Capri**, **loin des routes**.
 
-## Ce que sait faire le sélecteur
+![VI Map : la phrase à gauche, la carte inondée à droite, la toile de parachute entre les deux](docs/apercu.webp)
 
-- **Milieu** : sur terre, dans l'eau ou peu importe, puis centre-ville, quartiers résidentiels,
-  industrie et aéroports, plage, campagne, forêt, marais et mangroves, lacs et rivières, lagons et côtes, haute mer.
-  Avec plusieurs milieux cochés, chacun a la même chance de sortir (désactivable : le tirage suit alors la surface).
-- **Où** : les six régions (Vice City, Leonida Keys, Grassrivers, Port Gellhorn, Ambrosia, Mount Kalaga),
-  les six comtés, et une recherche parmi près de 150 lieux : quartiers et îles de Vice City, villes, îles et keys,
-  parcs et marais, lacs et rivières, baies et détroits, lieux précis. Les lieux choisis se cumulent.
-- **Lieux précis** : aéroports, circuits, golfs, prisons, industrie, fermes et ranchs, loisirs.
-- **Conditions** : sur une île, bord de mer (moins de 400 m), accessible en voiture (moins de 40 m d'une route),
-  loin de tout (plus de 150 m de toute route), en hauteur.
-- Chaque filtre affiche la surface qu'il laisse disponible, grise ce qui ne mène nulle part,
-  et au survol la carte montre ce que donnerait le clic. Ce qui n'est pas tirable est voilé sur la carte.
-- Lien partageable par spot (`#spot-X-Y`), carnet de route des 40 derniers tirages,
-  lecture du terrain sous la souris, version téléphone avec tiroir.
+## Ce qu'on peut demander
 
-## Comment les zones ont été faites
+- **Un milieu** : centre-ville, résidentiel, industriel, plage, campagne, forêt, montagne, marais, lac ou rivière,
+  près du bord, haute mer. Ou toute la terre ferme, ou toute l'eau. Avec plusieurs milieux, chacun a la même chance
+  de sortir (ça se décoche : le plus grand gagne alors presque toujours).
+- **Un endroit** : les six régions, les comtés, et près de 150 noms relevés sur le poster (quartiers, villes, îles, parcs,
+  lacs, baies, adresses précises), à chercher ou à déplier. Et des types d'endroits : une prison, un aéroport, un golf…
+- **Une condition** : près d'une route (moins de 40 m), loin des routes (plus de 150 m), au bord de la mer, sur une île.
 
-Le poster a été découpé en une grille de 897 × 1251 cases d'environ 16 m de côté (la légende du poster
-donne 1 mile = 600 px). Chaque case a reçu un milieu d'après les couleurs du poster, puis un comté,
-un lieu et d'éventuels drapeaux (île, côte, route, isolement, relief). Les comtés, parcs, marais
-et enceintes des lieux précis ont été tracés à la main à partir du poster. Le tirage choisit une case
-parmi celles qui passent tous les filtres, puis un point dans la case : le spot tombe donc
-toujours dans la bonne zone.
+Chaque choix affiche la surface qu'il laisse. Au survol, la carte montre ce que donnerait le clic.
+Le résultat arrive sur une carte postale : la vue d'avion devant, le mot et l'adresse derrière.
+Chaque point a son lien (`#spot-X-Y`) et les 40 derniers largages restent dans « Points de chute ».
 
-Ce que ça implique : c'est le poster qui fait foi, pas le jeu. Au bord d'une route ou sous un ancien
-texte du poster, une case peut se tromper de milieu, et l'échelle est celle de la légende du poster.
-Le détail du format et les scripts de fabrication sont dans [`tools/`](tools/README.md).
+## La direction artistique
+
+Une seule idée, le largage, et tout en découle.
+
+- **Deux aplats.** Le rose est l'endroit où l'on parle, la mer est l'endroit où l'on tombe. Pas de cadres, d'ombres,
+  de dégradés, de coins arrondis ni d'icônes : ce qui est choisi est un pavé d'encre.
+- **Une toile de parachute**, posée sur la couture entre les deux. C'est le bouton, le logo, le repère sur la carte et le timbre.
+- **Les filtres sont une phrase**, pas un panneau de réglages.
+- **La légende est faite de vrais morceaux du poster**, pas de pictogrammes.
+- **Une seule police**, Archivo : large pour le nom, condensée en capitales pour les lieux, comme sur les panneaux.
+- **La carte postale** reprend les vues aériennes « En avion au-dessus de… » des années 50. La photo est calculée
+  dans le navigateur : la carte mise en perspective, vue du sud, avec quelqu'un sous sa toile au bon endroit.
+
+Rien ne vient de Rockstar : ni logo, ni typo, ni visuel, ni personnage.
+
+## Les zones
+
+Le poster fait foi, pas le jeu. Chaque limite suit quelque chose qui y est dessiné :
+
+- les milieux viennent des teintes peintes par l'auteur du poster (trois verts, le sable, l'urbain, l'eau) ;
+- les comtés et les parcs suivent les autoroutes, les routes et les rivières ;
+- les quartiers se partagent la ville à pied, donc les limites tombent sur les grands axes et les canaux ;
+- le rivage est relevé au demi-pixel.
+
+En dessous, il y a une grille de 897 × 1251 cases de 16 m, qui sert à compter et à tirer. À l'écran on n'en voit rien :
+les contours sont lissés, recoupés par le vrai trait de côte, et un nom du poster à cheval sur une limite s'allume
+ou s'éteint en entier. Un tirage tombe toujours dans la zone telle qu'elle est dessinée.
+
+Ça reste une lecture du poster : une route cachée sous une étiquette ne compte pas, et l'échelle est celle
+de la légende (1 mile = 600 px). La fabrication est racontée dans [`tools/`](tools/README.md).
 
 ## Lancer le site
 
-Aucune compilation. Il faut juste un serveur web, parce que les modules JavaScript ne se chargent pas
+Rien à compiler. Il faut juste un serveur web, parce que les modules JavaScript ne se chargent pas
 depuis un fichier ouvert en double-clic :
 
 ```sh
@@ -46,32 +61,30 @@ python3 -m http.server 8000
 # puis http://localhost:8000
 ```
 
-Pour le mettre en ligne, n'importe quel hébergement statique fait l'affaire (GitHub Pages,
-Netlify, Cloudflare Pages…) : on publie le dossier tel quel. GitHub Pages sur un dépôt privé
-demande un abonnement payant ; sinon, rendre le dépôt public ou passer par un autre hébergeur.
+Pour le mettre en ligne, n'importe quel hébergement statique fait l'affaire : on envoie le dossier tel quel.
 
 ## Fichiers
 
 | Chemin | Contenu |
 | --- | --- |
-| `index.html`, `css/style.css` | La page et son habillage |
+| `index.html`, `css/style.css` | La page, et ses trois mises en page : large, téléphone debout, téléphone couché |
+| `js/app.js` | La phrase, les tiroirs, le largage, l'historique et les liens |
+| `js/words.js` | Tout ce que le site raconte : libellés, prépositions, petites phrases |
 | `js/zones.js` | Lecture du zonage, filtres, tirage, description d'un point |
-| `js/map.js` | Carte Leaflet, voile, épingle, règles du quadrillage, morceau de carte pour la carte postale |
-| `js/postcard.js` | La carte postale |
-| `js/app.js` | Le panneau de filtres, la recherche, le carnet, le partage |
-| `js/catalog.js` | Tous les libellés, pictos, petites phrases et timbres |
-| `data/` | `zones.grid.txt` (le zonage compressé, 160 Ko) et `zones.json` (les lieux) |
-| `tiles/` | La carte en tuiles WebP de 512 px, 5 niveaux de zoom |
-| `tools/` | Les scripts Python qui ont produit `data/` et `tiles/` |
+| `js/contours.js` | Des cases aux contours lisses |
+| `js/map.js` | La carte Leaflet et la montée des eaux |
+| `js/canopy.js`, `js/fall.js` | La toile de parachute, et sa chute |
+| `js/aerial.js`, `js/postcard.js` | La vue d'avion, et la carte postale |
+| `data/` | La grille, le trait de côte, le contour des noms et la liste des lieux (240 Ko en tout) |
+| `tiles/` | La carte en tuiles WebP de 512 px, cinq niveaux de zoom |
+| `tools/` | Les scripts Python qui ont produit `data/`, `tiles/` et la légende |
 
 ## Crédits
 
 - Fond de carte : poster fan-made « Visit Leonida », retravaillé (couleurs, légende et sceau effacés).
   Son auteur n'est pas indiqué sur le fichier : s'il est connu, il mérite d'être crédité ici.
 - [Leaflet](https://leafletjs.com) 1.9.4, licence BSD-2-Clause (`vendor/leaflet/LICENSE`).
-- Polices sous licence SIL Open Font License (`fonts/LICENSE-*.txt`) : Bungee et Bungee Shade
-  (David Jonathan Ross), Overpass et Overpass Mono (Delve Withrington, Red Hat), Shrikhand (Jonny Pinhorn),
-  Gochi Hand (HT Fonts).
+- [Archivo](https://github.com/Omnibus-Type/Archivo), d'Omnibus-Type, licence SIL Open Font License (`fonts/LICENSE-Archivo.txt`).
 
 VI Map est un projet de fan, sans lien avec Rockstar Games ni Take-Two Interactive.
 Grand Theft Auto et GTA sont des marques de Take-Two Interactive.

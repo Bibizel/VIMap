@@ -1,9 +1,13 @@
 """Ce que toutes les étapes partagent : chemins, taille de grille, petits outils d'image."""
+import base64
 import os
+import struct
+import zlib
 
 import cv2
 import numpy as np
 from scipy import ndimage as ndi
+from skimage import measure
 
 TRAVAIL = os.environ.get('VIMAP_TRAVAIL', '/tmp/work')   # fichiers intermédiaires
 SITE = os.environ.get('VIMAP_SITE', os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -79,3 +83,34 @@ def polygone(points, forme=(LIGNES, COLS), echelle=1 / CASE):
 def rond(x, y, r, forme=(LIGNES, COLS), echelle=1 / CASE):
     yy, xx = np.ogrid[:forme[0], :forme[1]]
     return ((xx + .5) / echelle - x) ** 2 + ((yy + .5) / echelle - y) ** 2 <= r * r
+
+
+def boucles(champ, x0=0, y0=0, pas=1, tolerance=.55):
+    """Les contours d'un champ au niveau 0,5, simplifiés et arrondis au demi-pixel du poster (coordonnées doublées)."""
+    sortie = []
+    for q in measure.find_contours(np.pad(champ.astype(np.float32), 1), .5):
+        if len(q) < 12:
+            continue
+        p = measure.approximate_polygon((q[:, ::-1] - 1) * pas + .5 + (x0, y0), tolerance)
+        p = np.round(p * 2).astype(np.int32)
+        p = p[:-1] if (p[0] == p[-1]).all() else p
+        if len(p) >= 4:
+            sortie.append(p)
+    return sortie
+
+
+def emballe(traits):
+    """Des boucles en octets : leur nombre, puis pour chacune le premier point et les écarts."""
+    flux = [struct.pack('<I', len(traits))]
+    for p in traits:
+        flux.append(struct.pack('<Hii', len(p), *p[0]))
+        flux.append(np.clip(np.diff(p, axis=0), -32768, 32767).astype('<i2').tobytes())
+    return b''.join(flux)
+
+
+def livre(nom, octets_):
+    """Compressé, puis en base64 dans un .txt : servi partout comme du texte (certains hébergeurs refusent les .bin)."""
+    z = zlib.compress(octets_, 9)
+    with open(f'{SITE}/data/{nom}', 'w') as f:
+        f.write(base64.b64encode(z).decode() + '\n')
+    return f'{nom} {len(z) // 1024} Ko'

@@ -1,4 +1,4 @@
-"""Étape 7 : la légende du site. Un vrai bout de carte par milieu, sans étiquette dessus, empilés dans une seule image."""
+"""Étape 8 : la légende du site. Un vrai bout de carte par milieu, sans étiquette dessus, empilés dans une seule image."""
 import cv2
 import numpy as np
 

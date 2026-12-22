@@ -59,6 +59,6 @@ export function parachutist(width) {
   return (
     `<svg class="diver" width="${width}" viewBox="0 0 160 200" aria-hidden="true" focusable="false" stroke="${INK}" stroke-linejoin="round" stroke-linecap="round">` +
     `<path d="${lines}" fill="none" stroke-width="1.5"/><g stroke-width="2.6">${dome}</g>` +
-    `<path d="M80 172L69 156M80 172L91 156M80 168V182M80 182L74 197M80 182L87 196" fill="none" stroke-width="5.500"/><circle cx="80" cy="162" r="5" fill="${INK}" stroke="none"/></svg>`
+    `<path d="M80 172L69 156M80 172L91 156M80 168V182M80 182L74 197M80 182L87 196" fill="none" stroke-width="5.5"/><circle cx="80" cy="162" r="5" fill="${INK}" stroke="none"/></svg>`
   );
 }

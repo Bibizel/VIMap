@@ -4,20 +4,17 @@ data/zones.grid.txt   la grille : 5 couches d'un octet par case (milieu, comté,
 data/cote.txt         le trait de côte au pixel près, pour que les zones s'arrêtent pile au rivage
 data/zones.json       les noms, positions et surfaces
 """
-import base64
 import json
 import struct
 import time
-import zlib
 
 import cv2
 import numpy as np
 from scipy import ndimage as ndi
-from skimage import measure
 
 from commun import *
 from frontieres import EN_PLUS
-from gazetteer import PLACES
+from gazetteer import GRANDES_ETIQUETTES, PLACES
 
 t = time.time()
 Z = np.load(travail('lieux.npz'))
@@ -43,36 +40,28 @@ drapeaux = np.zeros_like(T)
 drapeaux[sec & (Z['ile'] != Z['principale']) & ~(M['marais'] & (comte == pid['mariana']))] |= F_ILE
 drapeaux[sec & (d_mer <= 165)] |= F_LITTORAL
 drapeaux[sec & (flou(d_route <= 15, 1.0) > .5)] |= F_ROUTE      # moins de 40 m d'une route
-drapeaux[sec & (flou(d_route >= 58, 1.6) > .5)] |= F_PERDU      # plus de 155 m de toute route
+perdu = sec & (flou(d_route >= 58, 1.6) > .5)                  # plus de 155 m de toute route
+# un terrain vague entre deux rues n'est pas « loin », et sous une grosse étiquette on ne voit pas les routes
+cache = np.zeros(T.shape, bool)
+for x0, y0, x1, y1 in GRANDES_ETIQUETTES:
+    cache[y0 // CASE:y1 // CASE + 1, x0 // CASE:x1 // CASE + 1] = True
+_, cc = cv2.connectedComponents(octets(perdu), connectivity=4)
+aire = np.bincount(cc.ravel())
+douteux = (aire < 90) | (np.bincount(cc.ravel(), weights=cache.ravel()) > .35 * aire)
+perdu &= ~(douteux[cc] & (Z['ile'] == Z['principale']))
+drapeaux[perdu] |= F_PERDU
 
 couches = [T, comte, zone, poi, drapeaux]
 brut = struct.pack('<4sHHB', b'VIMZ', COLS, LIGNES, len(couches)) + b''.join(c.astype(np.uint8).tobytes() for c in couches)
-grille = zlib.compress(brut, 9)
-# en base64 dans un .txt : servi partout comme du texte (les .bin sont refusés par certains hébergeurs)
-open(f'{SITE}/data/zones.grid.txt', 'w').write(base64.b64encode(grille).decode() + '\n')
+bilan = [livre('zones.grid.txt', brut)]
 
 # ---- trait de côte : la terre et les marais d'un côté, l'eau de l'autre
 m = cv2.resize(octets(M['marais']), (COLS * CASE, LIGNES * CASE), interpolation=cv2.INTER_NEAREST)[:HAUTEUR, :LARGEUR]
 m = cv2.GaussianBlur(m.astype(np.float32), (0, 0), 7) > .5
 rive = (~eau | m).astype(np.float32)
 rive = cv2.GaussianBlur(rive, (0, 0), 2.4)[::2, ::2]
-rive = np.pad(rive, 1)
-traits = []
-for q in measure.find_contours(rive, .5):
-    p = (q[:, ::-1] - 1) * 2 + .5                               # retour en pixels du poster
-    if len(p) < 12:
-        continue
-    p = measure.approximate_polygon(p, .55)
-    p = np.round(p * 2).astype(np.int32)                        # au demi-pixel
-    p = p[:-1] if (p[0] == p[-1]).all() else p
-    if len(p) >= 4:
-        traits.append(p)
-flux = [struct.pack('<I', len(traits))]
-for p in traits:
-    flux.append(struct.pack('<Hii', len(p), *p[0]))
-    flux.append(np.clip(np.diff(p, axis=0), -32768, 32767).astype('<i2').tobytes())
-cote = zlib.compress(b''.join(flux), 9)
-open(f'{SITE}/data/cote.txt', 'w').write(base64.b64encode(cote).decode() + '\n')
+traits = boucles(rive, pas=2)
+bilan.append(livre('cote.txt', emballe(traits)))
 
 # ---- les lieux
 enfants = {}
@@ -107,7 +96,6 @@ meta = {
     'places': fiches,
 }
 json.dump(meta, open(f'{SITE}/data/zones.json', 'w'), ensure_ascii=False, separators=(',', ':'))
-print('export', round(time.time() - t, 1), 's ; grille', len(grille) // 1024, 'Ko ; côte', len(cote) // 1024, 'Ko,',
-      len(traits), 'traits,', sum(map(len, traits)), 'points')
+print('export', round(time.time() - t, 1), 's ;', *bilan, len(traits), 'traits,', sum(map(len, traits)), 'points')
 print('milieux', meta['terrainCounts'])
 print('drapeaux', [int(((drapeaux & b) > 0).sum()) for b in (1, 2, 4, 8)])

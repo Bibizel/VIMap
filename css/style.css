@@ -129,6 +129,7 @@ button {
 }
 
 .phrase a {
+  margin-right: 0.05em;
   padding-bottom: 0.03em;
   background: linear-gradient(#fff, #fff) 0 96% / 100% 0.13em no-repeat;
   -webkit-box-decoration-break: clone;
@@ -143,7 +144,7 @@ button {
 
 .phrase a[aria-expanded='true'] {
   background: var(--ink);
-  box-shadow: -0.1em 0 0 var(--ink), 0.06em 0 0 var(--ink);
+  box-shadow: -0.1em 0 0 var(--ink), 0.05em 0 0 var(--ink);
   color: #fff;
 }
 
@@ -161,7 +162,7 @@ button {
   flex: 1;
   min-height: 0;
   margin-top: clamp(12px, 2.4vh, 26px);
-  padding: 0 calc(var(--edge) - 8px) 16px;
+  padding: 0 calc(var(--edge) - 8px) 8px;
   overflow-y: auto;
   overscroll-behavior: contain;
   outline: none;
@@ -170,10 +171,7 @@ button {
 }
 
 .row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: baseline;
-  column-gap: 12px;
+  display: block;
   width: 100%;
   padding: 6px 8px 7px;
   font-size: 17px;
@@ -183,7 +181,7 @@ button {
 }
 
 .row__note {
-  grid-column: 1;
+  display: block;
   font-size: 14px;
   font-weight: 500;
 }
@@ -191,13 +189,12 @@ button {
 .num {
   font-size: 14px;
   font-weight: 500;
-  font-variant-numeric: tabular-nums;
   letter-spacing: 0;
 }
 
 .row .num {
-  grid-column: 2;
-  grid-row: 1;
+  margin-left: 0.5em;
+  white-space: nowrap;
 }
 
 .legend {
@@ -213,6 +210,7 @@ button {
   align-items: center;
   gap: 11px;
   padding: 4px;
+  white-space: nowrap;
   font-size: 16.5px;
   font-weight: 600;
   line-height: 1.15;
@@ -249,12 +247,13 @@ button {
   padding: 11px 8px 12px;
 }
 
-.balance {
-  margin: 0 0 4px;
+.drawer section[data-name='place'],
+.drawer section[data-name='spots'] {
+  padding-bottom: calc(var(--go) * 0.22 + 20px);
 }
 
-.balance .num {
-  display: none;
+.balance {
+  margin-top: 12px;
 }
 
 .search {
@@ -269,6 +268,19 @@ button {
   color: var(--ink);
   font: 500 17px/1 Archivo, Arial, sans-serif;
   appearance: none;
+}
+
+.search:focus-visible {
+  outline-offset: -3px;
+}
+
+.search::-webkit-search-cancel-button {
+  width: 15px;
+  height: 15px;
+  background: linear-gradient(45deg, transparent 44%, var(--ink) 44% 56%, transparent 56%),
+    linear-gradient(-45deg, transparent 44%, var(--ink) 44% 56%, transparent 56%);
+  appearance: none;
+  cursor: pointer;
 }
 
 .search::placeholder {
@@ -287,8 +299,6 @@ button {
 }
 
 summary {
-  display: flex;
-  justify-content: space-between;
   padding: 6px 8px 7px;
   font-size: 17px;
   font-weight: 600;
@@ -302,12 +312,14 @@ summary::-webkit-details-marker {
   display: none;
 }
 
-summary::after {
+summary::before {
+  display: inline-block;
+  width: 18px;
   content: '+';
   font-weight: 700;
 }
 
-details[open] summary::after {
+details[open] summary::before {
   content: '−';
 }
 
@@ -826,6 +838,16 @@ details .row {
 
 /* ---------------------------------------------------------------- fenêtres basses */
 
+@media (min-width: 860px) and (max-height: 840px) {
+  .swatch {
+    height: 34px;
+  }
+
+  .cell {
+    padding: 3px 4px;
+  }
+}
+
 @media (min-width: 860px) and (max-height: 700px) {
   .head {
     padding-top: 14px;
@@ -836,11 +858,90 @@ details .row {
   }
 }
 
-/* ---------------------------------------------------------------- téléphone : la mer en haut, le rose sous le pouce */
+/* ---------------------------------------------------------------- petits écrans : les choix s'ouvrent en grand */
 
-@media (max-width: 859px) {
+@media (max-width: 859px), (max-height: 500px) {
   :root {
     --edge: 20px;
+  }
+
+  .drawer {
+    display: none;
+  }
+
+  .foot {
+    min-height: 0;
+  }
+
+  .stat b {
+    display: inline;
+    font-size: 1em;
+    letter-spacing: 0;
+  }
+
+  .row,
+  summary {
+    padding: 11px 8px 12px;
+  }
+
+  .has-drawer .plane {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+
+  .has-drawer .drawer {
+    display: block;
+  }
+
+  .has-drawer .fine {
+    display: none;
+  }
+
+  .has-drawer .done {
+    display: block;
+    flex: none;
+    height: 56px;
+    background: var(--ink);
+    color: #fff;
+    font-size: 17px;
+    font-weight: 600;
+    text-align: center;
+  }
+
+  .here {
+    display: none;
+  }
+
+  /* la carte postale prend la place du rose : rien ne dépasse autour, et la toile est là-haut, sur la carte */
+  .has-card .plane > *,
+  .has-card .go {
+    visibility: hidden;
+  }
+
+  .card {
+    position: fixed;
+    z-index: 20;
+  }
+
+  .tabs button {
+    height: 46px;
+  }
+
+  .tabs .wide {
+    display: none;
+  }
+
+  .tabs .thumb {
+    display: block;
+  }
+}
+
+/* ---------------------------------------------------------------- debout : la mer en haut, le rose sous le pouce */
+
+@media (max-width: 859px) and (min-height: 501px), (max-width: 559px) {
+  :root {
     --go: clamp(116px, 37vw, 168px);
   }
 
@@ -881,8 +982,13 @@ details .row {
     font-size: 15px;
   }
 
+  .has-drawer #spots {
+    position: static;
+  }
+
+  /* la phrase commence juste sous la toile */
   .phrase {
-    padding-top: 16px;
+    padding-top: calc(var(--go) / 2 - 44px);
     font-size: clamp(25px, 7.4vw, 34px);
   }
 
@@ -894,19 +1000,8 @@ details .row {
     font-size: clamp(19px, 5.4vw, 25px);
   }
 
-  .drawer {
-    display: none;
-  }
-
   .foot {
-    min-height: 0;
     padding: 12px var(--edge) 14px;
-  }
-
-  .stat b {
-    display: inline;
-    font-size: 1em;
-    letter-spacing: 0;
   }
 
   .fine {
@@ -914,58 +1009,84 @@ details .row {
     margin-top: 8px;
   }
 
-  .row {
-    padding: 11px 8px 12px;
-  }
-
-  summary {
-    padding: 11px 8px 12px;
-  }
-
-  .has-drawer .plane {
-    position: fixed;
-    inset: 0;
-    z-index: 30;
-    padding-top: env(safe-area-inset-top);
-  }
-
-  .has-drawer .drawer {
-    display: block;
-  }
-
-  .has-drawer #spots {
-    position: static;
-  }
-
-  .has-drawer .fine {
-    display: none;
-  }
-
-  .has-drawer .done {
-    display: block;
-    flex: none;
-    height: 56px;
-    background: var(--ink);
-    color: #fff;
-    font-size: 17px;
-    font-weight: 600;
-    text-align: center;
-  }
-
-  .here {
-    display: none;
-  }
-
   .card {
-    position: fixed;
-    right: 10px;
+    right: max(10px, 50vw - 270px);
     bottom: calc(10px + env(safe-area-inset-bottom));
-    left: 10px;
-    z-index: 20;
+    left: max(10px, 50vw - 270px);
     width: auto;
     transform: none;
   }
+}
 
+@media (max-width: 859px) and (max-height: 620px) {
+  .fine {
+    display: none;
+  }
+}
+
+/* ---------------------------------------------------------------- couché : le rose à gauche, et tout en petit */
+
+@media (max-height: 500px) and (min-width: 560px) {
+  :root {
+    --plane: clamp(270px, 42vw, 400px);
+    --go: clamp(110px, 37vh, 160px);
+  }
+
+  .plane {
+    padding-left: env(safe-area-inset-left);
+  }
+
+  .head {
+    padding-top: 14px;
+  }
+
+  .phrase,
+  .phrase[data-size] {
+    padding-top: 14px;
+    font-size: clamp(19px, 6.4vh, 28px);
+  }
+
+  .phrase[data-size='m'],
+  .phrase[data-size='s'] {
+    font-size: clamp(17px, 5.2vh, 22px);
+  }
+
+  .go {
+    bottom: 12px;
+  }
+
+  .foot {
+    flex: 1;
+    padding: 8px calc(var(--go) / 2 + 12px) 14px var(--edge);
+  }
+
+  .has-drawer .plane {
+    display: grid;
+    grid-template-columns: var(--plane) minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr auto;
+  }
+
+  .has-drawer .foot {
+    padding-right: var(--edge);
+  }
+
+  .has-drawer .drawer {
+    grid-row: 1 / 5;
+    grid-column: 2;
+    margin-top: 10px;
+  }
+
+  .card {
+    right: auto;
+    bottom: 10px;
+    left: calc(10px + env(safe-area-inset-left));
+    transform-origin: 0 100%;
+  }
+}
+
+/* ---------------------------------------------------------------- la carte postale, à la taille d'un téléphone */
+
+@media (max-width: 559px) {
   .turn {
     height: auto;
     aspect-ratio: 54 / 38;
@@ -1005,10 +1126,10 @@ details .row {
 
   .stamp {
     row-gap: 3px;
-    width: 60px;
-    height: 70px;
+    width: 64px;
+    height: 74px;
     padding: 0 8px;
-    font-size: 8px;
+    font-size: 7.6px;
   }
 
   .stamp .canopy {
@@ -1028,22 +1149,9 @@ details .row {
     font-size: clamp(13px, 3.6vw, 16.5px);
   }
 
-  .tabs .wide {
-    display: none;
-  }
-
-  .tabs .thumb {
-    display: block;
-  }
-
   .tabs button {
-    height: 46px;
-  }
-}
-
-@media (max-width: 859px) and (max-height: 620px) {
-  .fine {
-    display: none;
+    padding: 0 5px;
+    font-size: clamp(13px, 3.85vw, 15px);
   }
 }
 

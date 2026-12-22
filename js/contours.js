@@ -1,7 +1,8 @@
 // Des cases aux contours. La grille dit quelles cases sont tirables ; ici on en fait des formes lisses :
 //   1. les cases débordent un peu par-dessus la côte, chacune de son côté (terre ou eau) ;
 //   2. un flou léger, puis une ligne de niveau à mi-hauteur : fini les marches d'escalier ;
-//   3. au dessin (map.js), le trait de côte exact recoupe le tout.
+//   3. au dessin (map.js), le trait de côte exact recoupe le tout ;
+//   4. un mot du poster à cheval sur la limite est allumé ou éteint en entier.
 
 import { isWater } from './zones.js';
 
@@ -43,6 +44,16 @@ function halo(zones, wantWater) {
   return { cells: Int32Array.from(cells), src, H };
 }
 
+function loops(rings) {
+  const path = new Path2D();
+  for (const r of rings) {
+    path.moveTo(r[0], r[1]);
+    for (let i = 2; i < r.length; i += 2) path.lineTo(r[i], r[i + 1]);
+    path.closePath();
+  }
+  return path;
+}
+
 export class Contours {
   constructor(zones) {
     this.zones = zones;
@@ -53,20 +64,34 @@ export class Contours {
     this.seen = new Uint8Array(this.w * this.h);
     this.halos = [halo(zones, false), halo(zones, true)];
 
-    this.coast = new Path2D();
-    for (const r of zones.coast) {
-      this.coast.moveTo(r[0], r[1]);
-      for (let i = 2; i < r.length; i += 2) this.coast.lineTo(r[i], r[i + 1]);
-      this.coast.closePath();
-    }
+    this.coast = loops(zones.coast);
+    this.names = zones.names.map(rings => {
+      const cells = new Set();
+      for (const r of rings) for (let i = 0; i < r.length; i += 2) cells.add(zones.indexAt(r[i], r[i + 1]));
+      return { path: loops(rings), cells: [...cells] };
+    });
     this.probe = document.createElement('canvas').getContext('2d');
   }
 
-  // Les formes d'un masque : { land, water }, chacune un Path2D en pixels du poster, ou null.
+  // Les formes d'un masque : { land, water, lit, dim }, chacune un Path2D en pixels du poster, ou null ; et leur cadre.
   trace(mask, res) {
     const land = res.total > res.wet ? this.side(mask, res.cells, false) : null;
     const water = res.wet ? this.side(mask, res.cells, true) : null;
-    return { land, water };
+    return { land, water, box: res.bbox, ...this.words(mask) };
+  }
+
+  // Les mots coupés par la limite : `lit` s'ils sont surtout dans la zone, `dim` sinon.
+  words(mask) {
+    let lit = null;
+    let dim = null;
+    for (const { path, cells } of this.names) {
+      let n = 0;
+      for (const i of cells) n += mask[i];
+      if (n === 0 || n === cells.length) continue;
+      if (n * 2 >= cells.length) (lit ||= new Path2D()).addPath(path);
+      else (dim ||= new Path2D()).addPath(path);
+    }
+    return { lit, dim };
   }
 
   // Le point est-il dans la zone telle qu'elle est dessinée, et du bon côté de la côte ?

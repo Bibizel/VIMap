@@ -20,16 +20,16 @@ export async function loadZones(base = 'data/') {
     return r[kind]();
   };
   const unpack = async url => inflate(fromBase64((await get(url, 'text')).trim()));
-  const [meta, grid, coast] = await Promise.all([get('zones.json', 'json'), unpack('zones.grid.txt'), unpack('cote.txt')]);
-  return new Zones(meta, grid, readCoast(coast));
+  const [meta, grid, coast, names] = await Promise.all([get('zones.json', 'json'), ...['zones.grid.txt', 'cote.txt', 'noms.txt'].map(unpack)]);
+  return new Zones(meta, grid, readRings(coast), readNames(names));
 }
 
-// Le trait de côte : des boucles fermées, au demi-pixel du poster. Une boucle dans une autre est un lac.
-function readCoast(bytes) {
+// Des boucles fermées, au demi-pixel du poster : le trait de côte (une boucle dans une autre est un lac)…
+function readRings(bytes, start = 0) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const rings = [];
-  let o = 4;
-  for (let k = dv.getUint32(0, true); k > 0; k--) {
+  let o = start + 4;
+  for (let k = dv.getUint32(start, true); k > 0; k--) {
     const n = dv.getUint16(o, true);
     let x = dv.getInt32(o + 2, true);
     let y = dv.getInt32(o + 6, true);
@@ -46,6 +46,13 @@ function readCoast(bytes) {
     rings.push(ring);
   }
   return rings;
+}
+
+// …ou les grands noms et les écussons imprimés sur le poster : combien de boucles pour chacun, puis les boucles.
+function readNames(bytes) {
+  const [n, ...sizes] = new Uint16Array(bytes.slice(0, 2 + 2 * (bytes[0] + 256 * bytes[1])).buffer);
+  const rings = readRings(bytes, 2 + 2 * n);
+  return sizes.map(k => rings.splice(0, k));
 }
 
 // Les données voyagent en base64 (flux zlib), pour être servies partout comme du simple texte.
@@ -68,7 +75,7 @@ async function inflate(buf) {
 const LANDMARK_KINDS = new Set(['district', 'town', 'island', 'nature', 'water_in', 'poi']);
 
 export class Zones {
-  constructor(meta, bytes, coast) {
+  constructor(meta, bytes, coast, names) {
     const magic = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
     if (magic !== 'VIMZ') throw new Error('zones.grid.txt : format inconnu');
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -79,6 +86,7 @@ export class Zones {
 
     this.meta = meta;
     this.coast = coast;
+    this.names = names;
     this.W = W;
     this.H = H;
     this.N = N;

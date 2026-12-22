@@ -13,7 +13,10 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s).replace(/'/g, '’').replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const small = () => matchMedia('(max-width: 859px)').matches;
+// Les trois mises en page de style.css : couché (téléphone à l'horizontale), debout (la mer en haut), ou large.
+const lying = () => matchMedia('(max-height: 500px) and (min-width: 560px)').matches;
+const standing = () => !lying() && matchMedia('(max-width: 859px)').matches;
+const small = () => lying() || standing();
 const fold = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, ' ').toLowerCase();
 const sum = (counts, ids) => ids.reduce((n, id) => n + counts[id], 0);
 const area = cells => (cells ? formatArea(cells * KM2_PER_CELL) : 'rien');
@@ -67,6 +70,10 @@ function expand(s) {
   };
 }
 
+// une grille de brouillon, pour compter sans toucher à celle qui est affichée
+let draft = null;
+const spare = () => (draft ||= new Uint8Array(zones.N));
+
 const flip = (arr, v) => (arr.includes(v) ? arr.filter(x => x !== v) : [...arr, v]);
 
 // L'état après un clic sur un choix. Sert aussi à l'aperçu au survol.
@@ -92,10 +99,8 @@ function after(kind, key) {
 }
 
 // Choisir un lac après « sur la terre ferme » ne donnerait rien : la phrase passe à l'eau avec lui, et inversement.
-let scratch = null;
 function reach(n, only) {
-  scratch ||= new Uint8Array(zones.N);
-  const { tAll } = zones.evaluate(expand({ terrains: ['land'], places: [], cats: [], flags: 0, ...only }), scratch);
+  const { tAll } = zones.evaluate(expand({ terrains: ['land'], places: [], cats: [], flags: 0, ...only }), spare());
   const has = side => sum(tAll, SIDES[side].ids) > 0;
   const wants = side => expand(n).groups.flat().some(t => SIDES[side].ids.includes(t));
   if (['land', 'water'].some(side => has(side) && wants(side))) return;
@@ -127,8 +132,17 @@ const SAY = {
 
 function writePhrase() {
   for (const a of $$('#phrase [data-open]')) a.innerHTML = SAY[a.dataset.open]();
-  const n = $('#phrase').textContent.replace(/\s+/g, ' ').length;
-  $('#phrase').dataset.size = n < 100 ? 'l' : n < 160 ? 'm' : 's';
+  fitPhrase();
+}
+
+// La phrase est écrite aussi gros que possible, sans dépasser quatre lignes, puis cinq.
+function fitPhrase() {
+  const el = $('#phrase');
+  for (const [size, lines] of [['l', 4], ['m', 5], ['s', Infinity]]) {
+    el.dataset.size = size;
+    const { height, paddingTop, lineHeight } = getComputedStyle(el);
+    if (parseFloat(height) - parseFloat(paddingTop) < (lines + 0.5) * parseFloat(lineHeight)) break;
+  }
 }
 
 const pristine = () => JSON.stringify(state) === JSON.stringify(clean(null));
@@ -141,7 +155,7 @@ function choice(kind, key, body, className) {
   return `<button type="button" class="${className}" role="checkbox" aria-checked="false" data-kind="${kind}" data-key="${esc(key)}">${body}</button>`;
 }
 const row = (kind, key, label, note = '') =>
-  choice(kind, key, `<span class="row__label">${esc(label)}</span>${note && `<span class="row__note">${esc(note)}</span>`}<span class="num"></span>`, 'row');
+  choice(kind, key, `${esc(label)}<span class="num"></span>${note && `<span class="row__note">${esc(note)}</span>`}`, 'row');
 
 DRAWERS.terrain = {
   build(el) {
@@ -150,18 +164,18 @@ DRAWERS.terrain = {
       `<div class="legend">${TERRAINS.map((t, i) =>
         t.side === key ? choice('terrain', t.id, `<i class="swatch" style="--i:${i}"></i><span>${t.label}<span class="num"></span></span>`, 'cell') : '',
       ).join('')}</div>`;
-    el.innerHTML =
-      side('land') + side('water') +
-      `<div class="balance" hidden>${row('balance', '1', 'Autant de chances pour chacun', 'Sinon c’est le plus grand qui gagne, presque toujours.')}</div>`;
-  },
-  update(el) {
-    $('.balance', el).hidden = state.terrains.length < 2;
+    el.innerHTML = side('land') + side('water');
   },
 };
 
 DRAWERS.condition = {
   build(el) {
-    el.innerHTML = CONDITIONS.map(c => row('condition', c.bit, c.label, c.hint)).join('');
+    el.innerHTML =
+      CONDITIONS.map(c => row('condition', c.bit, c.label, c.hint)).join('') +
+      `<div class="balance">${row('balance', '1', 'Chaque milieu a sa chance', 'Décoché, le plus grand gagne presque toujours.')}</div>`;
+  },
+  update(el) {
+    $('.balance', el).hidden = state.terrains.length < 2;
   },
 };
 
@@ -214,8 +228,8 @@ DRAWERS.spots = {
     const day = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
     el.innerHTML = spots.length
       ? spots.map((s, i) =>
-          `<button type="button" class="row" data-spot="${i}"><span class="row__label">${esc(s.name)}</span>` +
-          `<span class="row__note">${esc([TERRAIN[s.t]?.label, s.county !== s.name && s.county].filter(Boolean).join(', '))}</span><span class="num">n° ${s.n}, ${day.format(new Date(s.at))}</span></button>`,
+          `<button type="button" class="row" data-spot="${i}">${esc(s.name)}<span class="num">n° ${s.n}, ${day.format(new Date(s.at))}</span>` +
+          `<span class="row__note">${esc([TERRAIN[s.t]?.label, s.county !== s.name && s.county].filter(Boolean).join(', '))}</span></button>`,
         ).join('') + '<p class="none"><button type="button" class="link" id="forget">Tout oublier</button></p>'
       : '<p class="none">Personne n’est encore tombé. Les dix, vingt, quarante derniers largages s’afficheront ici.</p>';
   },
@@ -231,7 +245,11 @@ function tick(el) {
     else if (kind === 'side') [on, n] = [state.terrains.includes(key), sum(res.tAll, SIDES[key].ids)];
     else if (kind === 'cat') [on, n] = [state.cats.includes(key), res.catCount[zones.catKeys.indexOf(key)]];
     else if (kind === 'place') [on, n] = [state.places.includes(key), zones.countFor(expand({ ...state, places: [key] }).places)];
-    else if (kind === 'condition') [on, n] = [!!(state.flags & key), state.flags & key ? res.total : res.flagCount[Math.log2(key)]];
+    else if (kind === 'condition') {
+      on = !!(state.flags & key);
+      const rival = CONDITIONS.find(c => c.bit === +key).against & state.flags;
+      n = on ? res.total : rival ? zones.evaluate(expand(after(kind, key)), spare()).total : res.flagCount[Math.log2(key)];
+    }
     else on = state.balance;
     b.setAttribute('aria-checked', String(on));
     const num = $('.num', b);
@@ -321,8 +339,8 @@ function previews(panel) {
     muted = null;
     timer = setTimeout(() => {
       const next = expand(after(b.dataset.kind, b.dataset.key));
-      preview ||= new Uint8Array(zones.N);
-      view.show(preview, zones.evaluate(next, preview));
+      const res = zones.evaluate(next, spare());
+      view.show(spare(), res);
       view.ebb(false);
       shown = true;
     }, 70);
@@ -342,34 +360,49 @@ function previews(panel) {
     choose(b);
   });
 }
-let preview = null;
 
 // ------------------------------------------------------------ le largage
 
 const CARD = { w: 540, h: 428 }; // la carte postale et ses boutons, à taille normale (voir style.css)
-
-// La carte postale rapetisse sur les petits écrans, pour laisser de la place au point de chute.
-function cardBox(size) {
-  const s = small() ? Math.min(1, (size.x - 20) / CARD.w) : Math.min(1, (size.x - 40) / CARD.w, (size.y * 0.62) / CARD.h);
-  return { s, w: CARD.w * s, h: CARD.h * s };
-}
 
 const boxIn = (el, base) => {
   const r = el.getBoundingClientRect();
   return r.width ? [r.left - base.left, r.top - base.top, r.right - base.left, r.bottom - base.top] : null;
 };
 
+// Où la carte postale va s'afficher, vu depuis le coin de la carte. Sur les petites fenêtres larges, elle rapetisse.
+function cardBox() {
+  const base = view.map.getContainer().getBoundingClientRect();
+  const { innerWidth: vw, innerHeight: vh } = window;
+  let s = 1;
+  let { w, h } = CARD;
+  let right = base.width - 28;
+  let bottom = base.height - 28;
+  if (standing()) {
+    w = Math.min(CARD.w, vw - 20);
+    h = (w * 38) / 54 + 50;
+    right = (vw + w) / 2 - base.left;
+    bottom = vh - 10 - base.top;
+  } else {
+    s = lying() ? Math.min(1, (vh - 20) / CARD.h) : Math.min(1, (base.width - 40) / CARD.w, (base.height * 0.62) / CARD.h);
+    w *= s;
+    h *= s;
+    if (lying()) {
+      right = 10 + w - base.left;
+      bottom = vh - 10 - base.top;
+    }
+  }
+  return { s, box: [right - w, bottom - h, right, bottom] };
+}
+
 // Où poser le point de chute à l'écran pour que ni la carte postale ni les boutons ne le cachent.
 function landing() {
   const size = view.map.getSize();
   const base = view.map.getContainer().getBoundingClientRect();
-  const { w, h } = cardBox(size);
-  if (small()) {
-    const free = Math.min(size.y, window.innerHeight - h - 24 - base.top);
-    return [size.x / 2, Math.max(60, free / 2 + 12)];
-  }
-  const blocks = [[size.x - 28 - w, size.y - 28 - h, size.x - 28, size.y - 28], boxIn($('#go'), base), boxIn($('.zoom'), base)].filter(Boolean);
-  const aim = [size.x * 0.4, size.y * 0.38];
+  const { box } = cardBox();
+  if (standing()) return [size.x / 2, Math.max(60, Math.min(size.y, box[1] - 14) / 2 + 12)];
+  const blocks = [box, !small() && boxIn($('#go'), base), boxIn($('.zoom'), base)].filter(Boolean);
+  const aim = lying() ? [(Math.max(0, box[2]) + size.x) / 2, size.y * 0.56] : [size.x * 0.4, size.y * 0.38];
   let best = [size.x / 2, 90];
   let score = -Infinity;
   for (let y = 50; y <= size.y - 50; y += 12) {
@@ -530,7 +563,7 @@ function reopen() {
 }
 
 function fitCard() {
-  $('#card').style.setProperty('--s', cardBox(view.map.getSize()).s.toFixed(3));
+  $('#card').style.setProperty('--s', cardBox().s.toFixed(3));
 }
 
 async function copyLink({ x, y }) {
@@ -585,7 +618,7 @@ async function visitHash(animate) {
   const s = hashSpot();
   if (!s || busy || location.hash === ownHash) return;
   const known = spots.find(k => k.x === s.x && k.y === s.y);
-  await revisit(known || { ...s, n: Math.max(1, counter), at: Date.now() }, animate);
+  await revisit(known || { ...s, at: Date.now() }, animate);
 }
 
 function listen() {
@@ -628,7 +661,11 @@ function listen() {
   });
   view.map.on('mousemove', here);
   view.map.on('mouseout', () => here(null));
-  view.map.on('resize', fitCard);
+  view.map.on('resize', () => {
+    fitCard();
+    fitPhrase();
+  });
+  document.fonts?.ready.then(fitPhrase);
   window.addEventListener('hashchange', () => visitHash(true));
 }
 

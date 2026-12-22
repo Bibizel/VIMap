@@ -1,37 +1,51 @@
 # Fabrication des données
 
-Ces scripts Python ont servi à transformer le poster de Leonida en tuiles de carte et en zonage
-(`data/zones.grid.txt`, `data/zones.json`). Le site n'en a pas besoin pour tourner : ils ne servent
-que si tu veux corriger une zone ou ajouter un lieu.
+Ces scripts transforment le poster de Leonida en tuiles et en zonage. Le site n'en a pas besoin pour tourner :
+ils ne servent que pour corriger une zone ou ajouter un lieu.
 
 Dépendances : `pip install numpy scipy pillow scikit-image opencv-python-headless`.
 
-Les chemins sont écrits en dur : les scripts lisent et écrivent dans `/tmp/work`
-(fichiers intermédiaires) et `/tmp/site` (sortie à recopier à la racine du dépôt).
-Lance-les depuis ce dossier, dans cet ordre :
+Les fichiers intermédiaires vont dans `/tmp/work` (ou dans `$VIMAP_TRAVAIL`). Les étapes 3 à 8 écrivent
+directement dans `data/` et `img/`. À lancer depuis ce dossier, dans cet ordre :
 
 | Étape | Script | Ce qu'il fait |
 | --- | --- | --- |
 | 1 | `convert_srgb.py poster.jpg /tmp/work/map_full_srgb.png` | Passe le poster CMJN en sRGB avec son profil ICC (sinon tout vire au turquoise). |
-| 2 | `build_master.py` | Recadre dans le cadre, efface la légende, le sceau et le texte du bas, redessine le quadrillage : `master.png`, 5379 × 7503 px. |
-| 3 | `materials.py` | Classe chaque pixel par couleur (eau, vert, olive, sable, urbain, bâti) et bouche les trous laissés par les textes. |
-| 4 | `build_zones.py` | Déduit les milieux (mer, lagon, lac, plage, ville, résidentiel, industrie, forêt, campagne, marais), puis les drapeaux île, bord de mer, route, isolé, relief, par cases de 6 px. |
-| 5 | `build_regions.py` | Découpe comtés, villes, quartiers, îles, baies, lacs et lieux précis à partir de `gazetteer.py` et `regions.py`. |
-| 6 | `export.py` | Écrit `zones.grid.txt` (5 couches de 897 × 1251 octets, compressées puis en base64) et `zones.json` (les lieux). |
-| 7 | `tiles.py` | Découpe `master.png` en tuiles WebP de 512 px, niveaux 0 à 4. |
+| 2 | `build_master.py` | Recadre, efface la légende, le sceau et le texte du bas, redessine le quadrillage : `master.png`, 5379 × 7503 px. |
+| 3 | `sol.py` | Sépare les teintes du poster (eau, urbain, sable, trois verts), relève les routes, met de côté les étiquettes. |
+| 4 | `milieux.py` | Donne un milieu à chaque case et absorbe les confettis. |
+| 5 | `lieux.py` | Trace comtés, parcs, villes, quartiers, îles, baies et lieux précis en suivant les routes et les rivières. |
+| 6 | `export.py` | Écrit `zones.grid.txt`, `cote.txt` et `zones.json`, avec les drapeaux île, mer, route, loin. |
+| 7 | `noms.py` | Relève le contour des noms et des écussons de route : `noms.txt`. `--voir` en fait une image de contrôle. |
+| 8 | `echantillons.py` | Découpe un vrai morceau de carte par milieu pour la légende : `img/milieux.webp`. |
+| 9 | `tiles.py /tmp/work/master.png ../tiles` | Découpe le poster en tuiles WebP de 512 px et fond ses bords dans le bleu de la page. |
 
-`gazetteer.py` liste chaque lieu avec la position de son étiquette sur le poster,
-`regions.py` les frontières tracées à la main (comtés, parcs, marais, enceintes des lieux précis).
-C'est là qu'il faut toucher pour corriger un lieu, puis relancer les étapes 5 et 6.
+Pour corriger une zone :
 
-## Format de `zones.grid.txt`
+- `gazetteer.py` liste les lieux, avec la position de leur étiquette sur le poster ;
+- `frontieres.py` contient ce qui se décide à l'œil : quelques points de passage par frontière. `trace.py` les relie
+  en collant à une autoroute, à une route ou à un cours d'eau, puis lisse ;
+- ensuite, relancer les étapes 5 et 6.
 
-Un flux zlib encodé en base64 (du texte, pour passer chez tous les hébergeurs). Une fois décodé et décompressé : en-tête de 9 octets (`VIMZ`, largeur et hauteur de la grille
-en uint16 little-endian, nombre de couches en uint8), puis 5 couches d'un octet par case, ligne par ligne :
+`commun.py` rassemble les chemins, la taille de la grille et les outils partagés.
 
-1. milieu : 1 haute mer, 2 lagons et côtes, 3 lacs et rivières, 4 plage, 5 centre-ville,
-   6 résidentiel, 7 industrie et aéroports, 8 forêt, 9 campagne, 10 marais ;
+## Format des données
+
+Trois fichiers sont des flux zlib encodés en base64 : du texte, pour passer chez tous les hébergeurs.
+Les entiers sont en little-endian.
+
+**`zones.grid.txt`** : un en-tête de 9 octets (`VIMZ`, largeur et hauteur en uint16, nombre de couches en uint8),
+puis 5 couches d'un octet par case, ligne par ligne :
+
+1. milieu : 1 haute mer, 2 près du bord, 3 lac ou rivière, 4 plage, 5 centre-ville, 6 résidentiel, 7 industriel,
+   8 forêt, 9 campagne, 10 marais, 11 montagne ;
 2. comté, 3. lieu, 4. lieu précis : l'`id` d'une entrée de `zones.json` (0 = aucun) ;
-5. drapeaux : 1 île, 2 bord de mer, 4 près d'une route, 8 loin de tout, 16 en hauteur.
+5. drapeaux : 1 île, 2 bord de mer, 4 près d'une route, 8 loin des routes.
 
-Une case fait 6 px du poster. La légende du poster dit 1 mile = 600 px, donc une case ≈ 16 m de côté.
+**`cote.txt`** : le trait de côte. Le nombre de boucles (uint32), puis pour chacune son nombre de points (uint16),
+son premier point (2 × int32) et les écarts d'un point au suivant (2 × int16). Les coordonnées sont en demi-pixels
+du poster. Une boucle dans une autre est un lac.
+
+**`noms.txt`** : le nombre de noms (uint16), le nombre de boucles de chacun (uint16), puis les boucles, au même format.
+
+Une case fait 6 px du poster. La légende du poster dit 1 mile = 600 px, donc une case fait environ 16 m de côté.

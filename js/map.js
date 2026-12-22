@@ -91,7 +91,7 @@ const Flood = L.Renderer.extend({
       c.globalCompositeOperation = mode;
     };
     const [zone, wet, rim, wide, plug] = this.layers;
-    const { land, water } = this.shape || {};
+    const { land, water, lit, dim } = this.shape || {};
 
     // La zone tirable = sa part de terre, coupée au trait de côte, plus sa part d'eau, coupée de l'autre côté.
     // Les deux couvertures s'additionnent, donc aucune couture là où terre et eau sont tirables toutes les deux.
@@ -115,6 +115,18 @@ const Flood = L.Renderer.extend({
       zone.drawImage(wet.canvas, 0, 0);
     }
 
+    // Le liseré suit la zone, puis les mots à cheval passent par-dessus, entiers.
+    this.trim(zone, rim, wide, plug, dpr, origin, scale);
+    for (const [c, path, mode] of [[zone, lit, 'source-over'], [zone, dim, 'destination-out'], [rim, lit, 'destination-out'], [wet, lit, 'destination-out'], [wet, dim, 'destination-out']]) {
+      if (!path) continue;
+      flat(c, mode);
+      c.fillStyle = '#fff';
+      c.save();
+      onMap(c);
+      c.fill(path, 'evenodd');
+      c.restore();
+    }
+
     const c = this.ctx;
     this.closing = false;
     this.plug.getContext('2d').clearRect(0, 0, w, h);
@@ -133,30 +145,38 @@ const Flood = L.Renderer.extend({
       c.drawImage(wet.canvas, 0, 0);
     }
 
-    this.trim(zone, rim, wide, plug, dpr);
     flat(c);
     if (land || water) c.drawImage(rim.canvas, 0, 0);
   },
 
   // Le liseré blanc : la zone décalée tout autour, moins la zone elle-même. On le retire là où l'eau n'est qu'un filet
   // (rivières, canaux, mares vus de loin), sinon l'intérieur des terres se couvre de gribouillis.
-  trim(zone, rim, wide, tmp, dpr) {
+  trim(zone, rim, wide, tmp, dpr, origin, scale) {
     const { width: w, height: h } = this.canvas;
     const thin = Math.max(1.1, Math.min(2, 2.6 + 0.45 * this._map.getZoom())) * dpr; // plus fin quand on voit de loin
     const gap = 2.2 * dpr;
-    const around = (to, from, r) => {
-      to.globalCompositeOperation = 'source-over';
-      for (let k = 0; k < 12; k++) to.drawImage(from.canvas, Math.cos((k * Math.PI) / 6) * r, Math.sin((k * Math.PI) / 6) * r);
-    };
     for (const c of [rim, wide, tmp]) {
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.globalCompositeOperation = 'source-over';
       c.clearRect(0, 0, w, h);
     }
+    // on ne travaille que là où il y a quelque chose à cerner
+    const { box } = this.shape || {};
+    if (!box) return;
+    const edge = 8 * dpr + 12 * scale; // le trait, et deux cases de débord
+    const x0 = Math.max(0, Math.floor(origin.x + box[0] * scale - edge));
+    const y0 = Math.max(0, Math.floor(origin.y + box[1] * scale - edge));
+    const bw = Math.min(w, Math.ceil(origin.x + box[2] * scale + edge)) - x0;
+    const bh = Math.min(h, Math.ceil(origin.y + box[3] * scale + edge)) - y0;
+    if (bw <= 0 || bh <= 0) return;
+    const around = (to, from, r) => {
+      to.globalCompositeOperation = 'source-over';
+      for (let k = 0; k < 8; k++) to.drawImage(from.canvas, x0, y0, bw, bh, x0 + Math.cos((k * Math.PI) / 4) * r, y0 + Math.sin((k * Math.PI) / 4) * r, bw, bh);
+    };
     around(tmp, zone, gap); // la zone gonflée referme les filets d'eau…
     tmp.globalCompositeOperation = 'source-out';
     tmp.fillStyle = '#fff';
-    tmp.fillRect(0, 0, w, h); // …il ne reste que l'eau large
+    tmp.fillRect(x0, y0, bw, bh); // …il ne reste que l'eau large
     around(wide, tmp, gap + thin + 0.5 * dpr);
     around(rim, zone, thin);
     rim.globalCompositeOperation = 'destination-out';
